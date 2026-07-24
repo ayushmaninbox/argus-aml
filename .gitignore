@@ -1,0 +1,35 @@
+# ── Secrets ──────────────────────────────────────────
+.env
+.env.local
+*.key
+kaggle.json
+
+# ── Data (too large / sourced independently) ─────────
+backend/data/*.csv
+backend/data/*.parquet
+backend/data/raw/
+*.db
+*.sqlite
+*.sqlite3
+
+# ── Python ───────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# ── Node / Next.js ───────────────────────────────────
+node_modules/
+.next/
+out/
+frontend/.env*.local
+npm-debug.log*
+
+# ── OS / Editor ──────────────────────────────────────
+.DS_Store
+.vscode/
+.idea/
+*.swp
