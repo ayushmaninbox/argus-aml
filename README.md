@@ -248,8 +248,15 @@ Open **http://localhost:3000** — the status pill in the header turns green
 ## Status
 
 - ✅ Phase 0 — repo, analyst-workbench UI (Next.js), FastAPI skeleton with `/health`
-- ✅ Phase 1 (data layer) — CSV loader with column normalisation, deterministic sampler, `/data/info` endpoint
-- 🚧 Next — Pydantic schemas, audit store, tool layer, agent orchestrator
+- ✅ Phase 1 — data layer: loader + behaviour-preserving sampler (parquet-cached),
+  pydantic schemas, SQLAlchemy audit store, `/dataset/info`, tests
+- ✅ Phase 2 — tool layer (1:1 with the required agent architecture):
+  `filters` · `eda` · `features` (20 account-level AML features) ·
+  `detectors` (structuring/smurfing/layering/rapid-cash-out/velocity rules +
+  Isolation Forest) · `risk` (fusion → low/med/high + monitor/review/report) ·
+  `explain` (typology-tied plain-English reasons). 16 tests passing; full
+  pipeline runs on the 2.46M-row sample in ~9s
+- 🚧 Next — agent orchestrator (intent → dynamic plan → execution trace), UI wiring
 
 ## Tech Stack
 
