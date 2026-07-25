@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     database_url: str = f"sqlite:///{BACKEND_DIR / 'argus.db'}"
 
     # Dataset (gitignored; sourced from Kaggle — see README)
-    data_path: Path = REPO_ROOT / "archive" / "HI-Small_Trans.csv"
+    data_path: Path = BACKEND_DIR / "data" / "HI-Small_Trans.csv"
 
     # CORS — the Next.js dev server
     cors_origins: list[str] = ["http://localhost:3000"]
