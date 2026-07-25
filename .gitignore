@@ -7,6 +7,7 @@ kaggle.json
 # ── Data (too large / sourced independently) ─────────
 archive/
 backend/data/*.csv
+backend/data/*.txt
 backend/data/*.parquet
 backend/data/raw/
 *.db

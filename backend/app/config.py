@@ -11,7 +11,7 @@ class Settings(BaseSettings):
 
     Every value has a sensible local default so a fresh clone runs with zero
     setup beyond `pip install` — only the OpenRouter key is required, and only
-    once the agent endpoints exist.
+    for the agent endpoints.
     """
 
     # LLM (agent intent parsing + synthesis) — via OpenRouter
@@ -23,13 +23,25 @@ class Settings(BaseSettings):
     database_url: str = f"sqlite:///{BACKEND_DIR / 'argus.db'}"
 
     # Dataset (gitignored; sourced from Kaggle — see README)
-    data_path: Path = BACKEND_DIR / "data" / "HI-Small_Trans.csv"
+    data_path: Path = REPO_ROOT / "archive" / "HI-Small_Trans.csv"
+    accounts_path: Path = REPO_ROOT / "archive" / "HI-Small_accounts.csv"
+
+    # Parquet caches built on first load (gitignored)
+    cache_dir: Path = BACKEND_DIR / "data"
+
+    # Sampling: keep every transaction touching a laundering-involved account,
+    # plus the FULL histories of a deterministic fraction of remaining accounts
+    # (account-level sampling preserves the behavioural sequences that
+    # velocity / rolling-sum features depend on).
+    sample_account_fraction: float = 0.25
 
     # CORS — the Next.js dev server
     cors_origins: list[str] = ["http://localhost:3000"]
 
+    # .env.local (gitignored, personal) overrides .env when both exist
     model_config = SettingsConfigDict(
-        env_file=BACKEND_DIR / ".env", env_file_encoding="utf-8"
+        env_file=(BACKEND_DIR / ".env", BACKEND_DIR / ".env.local"),
+        env_file_encoding="utf-8",
     )
 
 

@@ -1,18 +1,28 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
-from .data import load_data, sample_data
+from .store.db import init_db
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()  # create audit tables if missing (SQLite: also creates the file)
+    yield
+
 
 app = FastAPI(
     title="Argus AML API",
-    version="0.1.0",
+    version="0.2.0",
     description=(
         "Agentic anti-money-laundering analysis. A natural-language query is "
         "parsed into intent + filters, planned into a dynamic tool sequence, "
         "and executed against transaction data — returning explainable, "
         "risk-classified flags with escalation recommendations."
     ),
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -34,27 +44,9 @@ def health() -> dict:
     }
 
 
-@app.get("/data/info")
-def data_info() -> dict:
-    """Return dataset statistics — shape, columns, label counts, sample preview."""
-    df = load_data()
-    sampled = sample_data(df)
-    return {
-        "full_dataset": {
-            "rows": len(df),
-            "columns": list(df.columns),
-            "laundering_count": int(df["is_laundering"].sum()),
-            "normal_count": int((df["is_laundering"] == 0).sum()),
-            "date_range": {
-                "start": str(df["timestamp"].min()),
-                "end": str(df["timestamp"].max()),
-            },
-        },
-        "sampled_dataset": {
-            "rows": len(sampled),
-            "laundering_count": int(sampled["is_laundering"].sum()),
-            "normal_count": int((sampled["is_laundering"] == 0).sum()),
-            "laundering_pct": round(sampled["is_laundering"].mean() * 100, 2),
-        },
-    }
+@app.get("/dataset/info")
+def dataset_info() -> dict:
+    """Dataset summary. First call builds the parquet caches (slow once)."""
+    from .data.loader import dataset_info as info
 
+    return info()
