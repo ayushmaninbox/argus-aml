@@ -103,12 +103,58 @@ following capabilities:
 
 A large, synthetic-but-realistic dataset of financial transactions between accounts,
 with ground-truth laundering labels, timestamps, currencies, and payment formats.
-Used for building and validating the detection tools in this project. The specific
-file, schema, and any sampling applied will be documented here as the loader is built.
 
 > **Note on filters:** the dataset has no country/segment columns, so those filter
 > types from the problem statement are mapped to what the data actually contains —
 > banks, currencies, and payment formats.
+
+### File & Size
+
+| File | Rows | Laundering rows | Base rate |
+|------|-----:|---------:|-----------:|
+| `HI-Small_Trans.csv` (~326 MB) | 3,466,769 | 3,377 | 0.097 % |
+
+### Schema (raw → normalised)
+
+The loader (`backend/app/data/loader.py`) reads the CSV and applies the following
+column mapping, type casts, and cleaning:
+
+| Raw CSV column | Normalised name | Dtype | Notes |
+|---|---|---|---|
+| `Timestamp` | `timestamp` | `datetime64[ns]` | Parsed from `YYYY/MM/DD HH:MM` |
+| `From Bank` | `from_bank` | `str` | Numeric bank code, kept as string |
+| `Account` | `from_account` | `str` | First `Account` column |
+| `To Bank` | `to_bank` | `str` | Numeric bank code, kept as string |
+| `Account.1` | `to_account` | `str` | Pandas auto-renamed duplicate |
+| `Amount Received` | `amount_received` | `float64` | |
+| `Receiving Currency` | `receiving_currency` | `category` | 15 distinct currencies |
+| `Amount Paid` | `amount_paid` | `float64` | |
+| `Payment Currency` | `payment_currency` | `category` | 15 distinct currencies |
+| `Payment Format` | `payment_format` | `category` | Reinvestment, Cheque, Credit Card, ACH, Cash, Wire, Bitcoin |
+| `Is Laundering` | `is_laundering` | `int8` | Ground-truth label: 0 or 1 |
+
+**Cleaning steps:** rows with both `amount_received` and `amount_paid` null are
+dropped; the result is sorted chronologically and cached in memory (read once per
+process).
+
+### Sampling strategy
+
+The full 3.47 M-row dataset is too large for real-time interactive analysis.
+`sample_data()` produces a deterministic stratified sample:
+
+- **All 3,377 laundering rows** are kept (100 % recall on ground truth).
+- **33,770 normal rows** are sampled (10× the laundering count).
+- Total sample: **~37,147 rows** with a ~9.1 % laundering base rate.
+- Random seed: `42` — same input always produces the same output.
+
+The ratio is configurable via `normal_ratio` (default `10`) and `seed` (default
+`42`). To reproduce:
+
+```python
+from app.data import load_data, sample_data
+df = load_data()           # reads + caches the full CSV
+sampled = sample_data(df)  # 37 K deterministic sample
+```
 
 ---
 
@@ -137,11 +183,12 @@ Download **`HI-Small_Trans.csv`** from the
 
 ```
 argus-aml/
-└── archive/
-    └── HI-Small_Trans.csv
+└── backend/
+    └── data/
+        └── HI-Small_Trans.csv
 ```
 
-The `archive/` folder is gitignored — the dataset is never committed.
+The `backend/data/` folder is gitignored — the dataset is never committed.
 
 ### 3. Backend (FastAPI)
 
@@ -182,7 +229,7 @@ Open **http://localhost:3000** — the status pill in the header turns green
 | `OPENROUTER_API_KEY` | `backend/.env` | for agent endpoints | — | LLM calls (intent parsing + synthesis) |
 | `OPENROUTER_MODEL` | `backend/.env` | no | `google/gemini-2.5-flash` | LLM model id |
 | `DATABASE_URL` | `backend/.env` | no | `sqlite:///backend/argus.db` | Audit store; point at Postgres in production — no code change |
-| `DATA_PATH` | `backend/.env` | no | `<repo>/archive/HI-Small_Trans.csv` | Dataset location |
+| `DATA_PATH` | `backend/.env` | no | `backend/data/HI-Small_Trans.csv` | Dataset location |
 | `NEXT_PUBLIC_API_URL` | `frontend/.env.local` | no | `http://localhost:8000` | Backend URL used by the UI |
 
 `backend/.env.local` is also read and overrides `backend/.env` — both are gitignored.
@@ -194,14 +241,15 @@ Open **http://localhost:3000** — the status pill in the header turns green
   the other process or run uvicorn on another port and set
   `NEXT_PUBLIC_API_URL=http://localhost:<port>` in `frontend/.env.local`.
 - **`dataset_present: false` in `/health`** — the CSV isn't at
-  `archive/HI-Small_Trans.csv`; fix the location or set `DATA_PATH`.
+  `backend/data/HI-Small_Trans.csv`; fix the location or set `DATA_PATH`.
 
 ---
 
 ## Status
 
 - ✅ Phase 0 — repo, analyst-workbench UI (Next.js), FastAPI skeleton with `/health`
-- 🚧 Next — data layer (loader + sampler), tool layer, agent orchestrator
+- ✅ Phase 1 (data layer) — CSV loader with column normalisation, deterministic sampler, `/data/info` endpoint
+- 🚧 Next — Pydantic schemas, audit store, tool layer, agent orchestrator
 
 ## Tech Stack
 
