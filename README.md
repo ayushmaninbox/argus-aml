@@ -106,15 +106,106 @@ with ground-truth laundering labels, timestamps, currencies, and payment formats
 Used for building and validating the detection tools in this project. The specific
 file, schema, and any sampling applied will be documented here as the loader is built.
 
+> **Note on filters:** the dataset has no country/segment columns, so those filter
+> types from the problem statement are mapped to what the data actually contains —
+> banks, currencies, and payment formats.
+
+---
+
+## Getting Started
+
+### Prerequisites
+
+| Tool | Version | Notes |
+|------|---------|-------|
+| Python | 3.12+ | `brew install python@3.12` on macOS |
+| Node.js | 20.9+ | for the Next.js 16 frontend |
+| npm | 10+ | ships with Node |
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/ayushmaninbox/argus-aml.git
+cd argus-aml
+```
+
+### 2. Get the dataset
+
+Download **`HI-Small_Trans.csv`** from the
+[IBM AML dataset on Kaggle](https://www.kaggle.com/datasets/ealtman2019/ibm-transactions-for-anti-money-laundering-aml)
+(a Kaggle account is required) and place it at:
+
+```
+argus-aml/
+└── archive/
+    └── HI-Small_Trans.csv
+```
+
+The `archive/` folder is gitignored — the dataset is never committed.
+
+### 3. Backend (FastAPI)
+
+```bash
+cd backend
+
+# create a virtual environment and install dependencies
+python3.12 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+
+# configure environment
+cp .env.example .env        # then edit: add your OPENROUTER_API_KEY
+
+# run the API (port 8000)
+.venv/bin/uvicorn app.main:app --reload --port 8000
+```
+
+Verify: `curl http://localhost:8000/health` →
+`{"status":"ok","service":"argus-aml", ... "dataset_present":true}`
+
+### 4. Frontend (Next.js)
+
+In a second terminal:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open **http://localhost:3000** — the status pill in the header turns green
+("API online") once the backend is running.
+
+### Environment variables
+
+| Variable | Where | Required | Default | Purpose |
+|----------|-------|----------|---------|---------|
+| `OPENROUTER_API_KEY` | `backend/.env` | for agent endpoints | — | LLM calls (intent parsing + synthesis) |
+| `OPENROUTER_MODEL` | `backend/.env` | no | `google/gemini-2.5-flash` | LLM model id |
+| `DATABASE_URL` | `backend/.env` | no | `sqlite:///backend/argus.db` | Audit store; point at Postgres in production — no code change |
+| `DATA_PATH` | `backend/.env` | no | `<repo>/archive/HI-Small_Trans.csv` | Dataset location |
+| `NEXT_PUBLIC_API_URL` | `frontend/.env.local` | no | `http://localhost:8000` | Backend URL used by the UI |
+
+`backend/.env.local` is also read and overrides `backend/.env` — both are gitignored.
+
+### Troubleshooting
+
+- **Status pill stays red / "API offline"** — the backend isn't running, or
+  something else is occupying port 8000 (`lsof -i :8000` to check). Either stop
+  the other process or run uvicorn on another port and set
+  `NEXT_PUBLIC_API_URL=http://localhost:<port>` in `frontend/.env.local`.
+- **`dataset_present: false` in `/health`** — the CSV isn't at
+  `archive/HI-Small_Trans.csv`; fix the location or set `DATA_PATH`.
+
 ---
 
 ## Status
 
-🚧 Early scaffold — components are being built incrementally.
+- ✅ Phase 0 — repo, analyst-workbench UI (Next.js), FastAPI skeleton with `/health`
+- 🚧 Next — data layer (loader + sampler), tool layer, agent orchestrator
 
-## Tech Stack (planned)
+## Tech Stack
 
-- **Backend:** Python + FastAPI
-- **Frontend:** Next.js
-- **Detection:** Hybrid (rule-based typologies + unsupervised ML)
-- **Agent reasoning:** LLM via OpenRouter
+- **Backend:** Python 3.12 · FastAPI · pandas · scikit-learn · SQLAlchemy
+- **Frontend:** Next.js 16 · React 19 · Tailwind CSS v4
+- **Detection:** Hybrid (deterministic AML typology rules + Isolation Forest)
+- **Agent reasoning:** Gemini 2.5 Flash via OpenRouter (routes & explains; never decides flags)
