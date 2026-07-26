@@ -1,71 +1,75 @@
-import httpx
-from ..config import settings
-from ..models.schemas import ExecutionPlan
+"""Synthesizer: LLM writes the analyst-facing summary of a completed run.
 
-SYSTEM_PROMPT = """You are the Lead AML Analyst at Argus AML.
-Your task is to synthesize a professional, concise executive summary of an anti-money laundering analysis run.
-
-You will be given:
-1. The user's query.
-2. The execution plan of tools.
-3. Key performance indicators (KPIs) of the run.
-4. The list of flagged accounts/entities, including risk scores, rules triggered, and explanation details.
-
-Write a natural, cohesive summary of the findings. Keep it professional, structured, and under 3 paragraphs. Highlight high-risk alerts and summarize recommended escalation actions (monitor, review, report). Use markdown formatting for readability.
+Garnish, not substance — flags and plan are already final and deterministic.
+If the LLM is unavailable the summary falls back to a template and the error
+is surfaced in the response so the operator knows.
 """
 
-def synthesize_result(query: str, plan: ExecutionPlan, flags: list, kpis: dict) -> str:
-    """Synthesize findings and recommendations using OpenRouter."""
-    if not settings.openrouter_api_key.strip():
-        raise ValueError(
-            "OPENROUTER_API_KEY is not configured. "
-            "Please provide a valid OpenRouter API key to run agent analysis."
-        )
+from ..models.schemas import RiskResult
+from .llm import LLMError, chat
 
-    headers = {
-        "Authorization": f"Bearer {settings.openrouter_api_key}",
-        "Content-Type": "application/json",
-        "HTTP-Referer": "https://github.com/ayushmaninbox/argus-aml",
-        "X-Title": "Argus AML Agent",
-    }
+SYSTEM_PROMPT = """You are the reporting layer of Argus, an AML analysis agent.
+Write a concise analyst summary (3-5 sentences) of a completed analysis run.
+Tie it to the user's original question. Mention: what was analysed (scope),
+which tools were skipped and why that was appropriate, the headline findings
+(counts, dominant patterns), and the recommended next action. Plain prose,
+no markdown, no bullet lists. Never invent numbers not present in the data."""
 
-    # Format findings context for the prompt
-    formatted_flags = []
-    for f in flags[:10]:  # Include top 10 flags to avoid hitting token limits
-        formatted_flags.append(
-            f"- Account {f.entity_id}: Risk Level={f.risk_level.value.upper()} "
-            f"(Score={f.score:.3f}), Typology={f.pattern.value}, Reason: {f.reason}"
-        )
-        
-    context = (
-        f"Query: \"{query}\"\n\n"
-        f"Execution Plan: {plan.model_dump_json()}\n\n"
-        f"KPIs:\n"
-        f"- Scanned Transactions: {kpis.get('scanned_transactions')}\n"
-        f"- Total Flags Raised: {kpis.get('flags_raised')}\n"
-        f"- Execution Time: {kpis.get('execution_duration_ms')}ms\n\n"
-        f"Top Flags:\n" + "\n".join(formatted_flags)
-    )
 
-    payload = {
-        "model": settings.openrouter_model,
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": f"Here is the context of the run:\n{context}"},
+def _template_summary(result: RiskResult) -> str:
+    k = result.kpis
+    skipped = [s.tool for s in result.plan.steps if s.action == "skipped"]
+    parts = [
+        f"Scanned {k.get('transactions_scanned', 0):,} transactions for intent "
+        f"'{result.plan.intent}'.",
+        f"Raised {k.get('flags_raised', 0)} flags "
+        f"({k.get('high_risk', 0)} high risk).",
+    ]
+    if "aggregation_matches" in k:
+        parts.append(f"Aggregation matched {k['aggregation_matches']} entities.")
+    if skipped:
+        parts.append(f"Tools skipped as unnecessary: {', '.join(skipped)}.")
+    return " ".join(parts)
+
+
+def synthesize(result: RiskResult) -> tuple[str, str | None]:
+    """Return (summary, llm_error_or_None)."""
+    top = [
+        {
+            "entity": f.entity_id,
+            "pattern": f.pattern.value,
+            "risk": f.risk_level.value,
+            "score": f.score,
+            "reason": f.reason,
+        }
+        for f in result.flags[:5]
+    ]
+    context = {
+        "query": result.plan.query,
+        "intent": result.plan.intent,
+        "invoked": [
+            {"tool": s.tool, "reason": s.reason}
+            for s in result.plan.steps
+            if s.action == "invoked"
         ],
-        "temperature": 0.3,
+        "skipped": [
+            {"tool": s.tool, "reason": s.reason}
+            for s in result.plan.steps
+            if s.action == "skipped"
+        ],
+        "kpis": result.kpis,
+        "top_flags": top,
+        "aggregation_sample": (result.charts.get("aggregation_table") or [])[:5],
+        "prior_flags": (result.charts.get("prior_flags") or [])[:5],
     }
-
     try:
-        response = httpx.post(
-            "https://openrouter.ai/api/v1/chat/completions",
-            headers=headers,
-            json=payload,
-            timeout=20.0,
+        summary = chat(
+            [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": str(context)},
+            ],
+            temperature=0.3,
         )
-        response.raise_for_status()
-        data = response.json()
-        summary = data["choices"][0]["message"]["content"]
-        return summary
-    except Exception as e:
-        raise ValueError(f"Failed to synthesize result via OpenRouter: {e}") from e
+        return summary, None
+    except LLMError as exc:
+        return _template_summary(result), str(exc)

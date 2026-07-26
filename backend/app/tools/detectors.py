@@ -15,22 +15,25 @@ from sklearn.ensemble import IsolationForest
 
 from .features import CTR_THRESHOLD, SUB_BAND_LOW
 
+# Tuned against the 370 labeled laundering attempts in HI-Small_Patterns.txt
+# (see validate.py): −15% flag volume vs the initial thresholds while holding
+# 8-typology attempt coverage at 78% (−2pts), and calibrating smurfing to fire.
 DEFAULT_THRESHOLDS: dict = {
     # structuring: repeated just-under-threshold payments in a short window
     "structuring_min_txns": 5,
     "structuring_window": "7D",
     # smurfing: many sub-threshold inbound payments from many senders
-    "smurfing_min_txns": 8,
-    "smurfing_min_senders": 4,
+    "smurfing_min_txns": 5,
+    "smurfing_min_senders": 3,
     # layering: fast in-and-out flow through an intermediary
-    "layering_min_passthrough": 0.8,
-    "layering_min_volume": 50_000.0,
+    "layering_min_passthrough": 0.82,
+    "layering_min_volume": 75_000.0,
     "layering_min_degree": 3,
     # rapid cash-out: inbound funds leaving as Cash within 24h
-    "cashout_min_ratio": 0.5,
-    "cashout_min_inflow": 20_000.0,
+    "cashout_min_ratio": 0.55,
+    "cashout_min_inflow": 30_000.0,
     # velocity: burst of activity in 24h
-    "velocity_min_txns_24h": 20,
+    "velocity_min_txns_24h": 30,
 }
 
 

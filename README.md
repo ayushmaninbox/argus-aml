@@ -104,66 +104,42 @@ following capabilities:
 A large, synthetic-but-realistic dataset of financial transactions between accounts,
 with ground-truth laundering labels, timestamps, currencies, and payment formats.
 
+**Files used** — retrieved automatically via
+[`kagglehub`](https://github.com/Kaggle/kagglehub) on first run (no manual
+download needed). To use local copies instead, set `DATA_PATH_OVERRIDE` /
+`ACCOUNTS_PATH_OVERRIDE` in `backend/.env.local` (any placed files stay gitignored):
+
+| File | Rows | Role |
+|------|------|------|
+| `HI-Small_Trans.csv` | 5,078,345 | transactions (Sep 1–18, 2022) with `Is Laundering` ground truth (5,177 positive) |
+| `HI-Small_accounts.csv` | 518,581 | account → bank → entity (customer) directory |
+| `HI-Small_Patterns.txt` | — | labeled laundering-typology blocks (fan-out, cycles, …) used for validation |
+
+**Normalized transaction schema** (see `backend/app/data/loader.py`):
+
+```
+timestamp · from_bank · from_account · to_bank · to_account ·
+amount_received · receiving_currency · amount_paid · payment_currency ·
+payment_format · is_laundering
+```
+
+Bank ids are kept as strings (they carry leading zeros); currencies and payment
+formats become pandas categories; the duplicate raw `Account` columns are renamed
+positionally.
+
+**Sampling** (see `backend/app/data/sampler.py`): row-level random sampling would
+destroy the per-account sequences AML features depend on, so sampling is done at
+the **account level** — every transaction touching a laundering-involved account
+is kept (all 5,177 labeled rows survive), plus the full histories of a
+deterministic, hash-selected 25% of the remaining accounts (~2.46M rows total).
+No RNG: the same sample is produced on every machine. First load builds parquet
+caches in `backend/data/`; later loads take ~1s. `GET /dataset/info` reports the
+loaded state.
+
 > **Note on filters:** the dataset has no country/segment columns, so those filter
 > types from the problem statement are mapped to what the data actually contains —
-> banks, currencies, and payment formats.
-
-### Files & Size
-
-Retrieved automatically via [`kagglehub`](https://github.com/Kaggle/kagglehub) on
-first run (no manual download needed), or point `DATA_PATH_OVERRIDE` /
-`ACCOUNTS_PATH_OVERRIDE` at local copies.
-
-| File | Rows | Laundering rows | Base rate |
-|------|-----:|---------:|-----------:|
-| `HI-Small_Trans.csv` (~454 MB) | 5,078,345 | 5,177 | 0.10 % |
-| `HI-Small_accounts.csv` | 518,581 accounts | — | account → bank → entity directory |
-
-### Schema (raw → normalised)
-
-The loader (`backend/app/data/loader.py`) reads the CSV and applies the following
-column mapping, type casts, and cleaning:
-
-| Raw CSV column | Normalised name | Dtype | Notes |
-|---|---|---|---|
-| `Timestamp` | `timestamp` | `datetime64[ns]` | Parsed from `YYYY/MM/DD HH:MM` |
-| `From Bank` | `from_bank` | `str` | Numeric bank code, kept as string |
-| `Account` | `from_account` | `str` | First `Account` column |
-| `To Bank` | `to_bank` | `str` | Numeric bank code, kept as string |
-| `Account.1` | `to_account` | `str` | Pandas auto-renamed duplicate |
-| `Amount Received` | `amount_received` | `float64` | |
-| `Receiving Currency` | `receiving_currency` | `category` | 15 distinct currencies |
-| `Amount Paid` | `amount_paid` | `float64` | |
-| `Payment Currency` | `payment_currency` | `category` | 15 distinct currencies |
-| `Payment Format` | `payment_format` | `category` | Reinvestment, Cheque, Credit Card, ACH, Cash, Wire, Bitcoin |
-| `Is Laundering` | `is_laundering` | `int8` | Ground-truth label: 0 or 1 |
-
-**Cleaning steps:** rows with both `amount_received` and `amount_paid` null are
-dropped; the result is sorted chronologically and cached in memory (read once per
-process).
-
-### Sampling strategy
-
-The full 5.08 M-row dataset is sampled for interactive analysis — but **not** by
-random row sampling, which would destroy the per-account transaction sequences
-that velocity, rolling-sum, and structuring features depend on. Instead
-`load_sample()` samples at the **account level** (`backend/app/data/sampler.py`):
-
-- **Every transaction touching a laundering-involved account is kept** — all
-  5,177 labeled rows survive with their full surrounding context.
-- The **full histories** of a deterministic, hash-selected 25 % of the remaining
-  accounts are kept (no RNG — the same sample is produced on every machine).
-- Total sample: **~2,460,555 rows** across 300,726 accounts.
-
-First load builds parquet caches in `backend/data/`; later loads take ~1 s.
-`GET /dataset/info` reports the loaded state. To reproduce:
-
-```python
-from app.data.loader import load_transactions, load_sample, load_accounts
-full    = load_transactions()  # 5.08 M rows, parquet-cached
-sampled = load_sample()        # ~2.46 M-row account-level sample
-accounts = load_accounts()     # account → bank → entity directory
-```
+> banks, currencies, and payment formats. Relative date filters like "last 30
+> days" resolve against the dataset's max date (2022-09-18), not today's date.
 
 ---
 
@@ -171,11 +147,12 @@ accounts = load_accounts()     # account → bank → entity directory
 
 ### Prerequisites
 
-| Tool | Version | Notes |
-|------|---------|-------|
-| Python | 3.12+ | `brew install python@3.12` on macOS |
-| Node.js | 20.9+ | for the Next.js 16 frontend |
-| npm | 10+ | ships with Node |
+| Tool | Version | macOS / Linux | Windows |
+|------|---------|---------------|---------|
+| Python | 3.12+ | `brew install python@3.12` | [python.org installer](https://www.python.org/downloads/) — tick **"Add python.exe to PATH"** |
+| Node.js | 20.9+ | `brew install node` | [nodejs.org installer](https://nodejs.org/) |
+| npm | 10+ | ships with Node | ships with Node |
+| git | any | `brew install git` | [git-scm.com](https://git-scm.com/download/win) |
 
 ### 1. Clone the repository
 
@@ -184,34 +161,73 @@ git clone https://github.com/ayushmaninbox/argus-aml.git
 cd argus-aml
 ```
 
-### 2. Get the dataset
+### 2. The dataset
 
-The dataset is automatically downloaded on first access via **`kagglehub`** directly from the [IBM AML dataset on Kaggle](https://www.kaggle.com/datasets/ealtman2019/ibm-transactions-for-anti-money-laundering-aml). 
+The IBM AML dataset is **downloaded automatically** via `kagglehub` on the first
+query — no manual step needed. On first use `kagglehub` will prompt for Kaggle
+credentials (or reads them from `~/.kaggle/kaggle.json`); see the
+[kagglehub auth docs](https://github.com/Kaggle/kagglehub#authenticate).
 
-No manual download or file placement is required! The downloaded dataset files are cached locally on your machine at `~/.cache/kagglehub`. If you ever need to override the dataset paths to point to your own local files, you can define `DATA_PATH_OVERRIDE` and `ACCOUNTS_PATH_OVERRIDE` in `backend/.env`.
+Prefer to use a local copy? Download `HI-Small_Trans.csv` and
+`HI-Small_accounts.csv` from
+[Kaggle](https://www.kaggle.com/datasets/ealtman2019/ibm-transactions-for-anti-money-laundering-aml),
+put them anywhere, and point `backend/.env.local` at them (see
+[Environment variables](#environment-variables)). The `archive/` folder is
+gitignored — data is never committed.
 
 ### 3. Backend (FastAPI)
+
+<details open>
+<summary><b>macOS / Linux</b></summary>
 
 ```bash
 cd backend
 
 # create a virtual environment and install dependencies
 python3.12 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+source .venv/bin/activate
+pip install -r requirements.txt
 
-# configure environment
-cp .env.example .env        # then edit: add your OPENROUTER_API_KEY
+# configure environment — then edit .env and add your OPENROUTER_API_KEY
+cp .env.example .env
 
 # run the API (port 8000)
-.venv/bin/uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --port 8000
+```
+</details>
+
+<details>
+<summary><b>Windows (PowerShell)</b></summary>
+
+```powershell
+cd backend
+
+# create a virtual environment and install dependencies
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+
+# configure environment — then edit .env and add your OPENROUTER_API_KEY
+copy .env.example .env
+
+# run the API (port 8000)
+uvicorn app.main:app --reload --port 8000
 ```
 
-Verify: `curl http://localhost:8000/health` →
-`{"status":"ok","service":"argus-aml", ... "dataset_present":true}`
+> If PowerShell blocks the activation script, run once:
+> `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned`
+</details>
+
+Verify (any OS): open **http://localhost:8000/health** in a browser, or:
+
+```bash
+curl http://localhost:8000/health
+# {"status":"ok","service":"argus-aml", ... "dataset_present":true}
+```
 
 ### 4. Frontend (Next.js)
 
-In a second terminal:
+In a **second terminal** (same on macOS / Linux / Windows):
 
 ```bash
 cd frontend
@@ -224,24 +240,43 @@ Open **http://localhost:3000** — the status pill in the header turns green
 
 ### Environment variables
 
+Set these in `backend/.env` (backend) or `frontend/.env.local` (frontend).
+Both `.env` and `.env.local` are gitignored; `.env.local` overrides `.env`.
+
 | Variable | Where | Required | Default | Purpose |
 |----------|-------|----------|---------|---------|
 | `OPENROUTER_API_KEY` | `backend/.env` | for agent endpoints | — | LLM calls (intent parsing + synthesis) |
 | `OPENROUTER_MODEL` | `backend/.env` | no | `google/gemini-2.5-flash` | LLM model id |
 | `DATABASE_URL` | `backend/.env` | no | `sqlite:///backend/argus.db` | Audit store; point at Postgres in production — no code change |
-| `DATA_PATH` | `backend/.env` | no | `backend/data/HI-Small_Trans.csv` | Dataset location |
+| `DATA_PATH_OVERRIDE` | `backend/.env` | no | — (kagglehub download) | Use a local `HI-Small_Trans.csv` instead of downloading |
+| `ACCOUNTS_PATH_OVERRIDE` | `backend/.env` | no | — (kagglehub download) | Use a local `HI-Small_accounts.csv` |
 | `NEXT_PUBLIC_API_URL` | `frontend/.env.local` | no | `http://localhost:8000` | Backend URL used by the UI |
 
-`backend/.env.local` is also read and overrides `backend/.env` — both are gitignored.
+Example `backend/.env.local` to run fully offline from local files:
+
+```ini
+OPENROUTER_API_KEY=sk-or-...
+DATA_PATH_OVERRIDE=C:\Users\you\data\HI-Small_Trans.csv        # Windows
+ACCOUNTS_PATH_OVERRIDE=C:\Users\you\data\HI-Small_accounts.csv
+# macOS/Linux: /Users/you/data/HI-Small_Trans.csv
+```
 
 ### Troubleshooting
 
 - **Status pill stays red / "API offline"** — the backend isn't running, or
-  something else is occupying port 8000 (`lsof -i :8000` to check). Either stop
-  the other process or run uvicorn on another port and set
-  `NEXT_PUBLIC_API_URL=http://localhost:<port>` in `frontend/.env.local`.
-- **`dataset_present: false` in `/health`** — the CSV isn't at
-  `backend/data/HI-Small_Trans.csv`; fix the location or set `DATA_PATH`.
+  something else is occupying port 8000. Check the port:
+  - macOS / Linux: `lsof -i :8000`
+  - Windows (PowerShell): `Get-NetTCPConnection -LocalPort 8000`
+
+  Either stop that process, or run uvicorn on another port
+  (`uvicorn app.main:app --port 8010`) — the UI accepts any localhost port and
+  you can set `NEXT_PUBLIC_API_URL` accordingly.
+- **First query is slow** — `kagglehub` is downloading ~450 MB on first use;
+  subsequent runs read the cached copy.
+- **kagglehub auth error** — configure Kaggle credentials (see step 2), or use
+  `DATA_PATH_OVERRIDE` / `ACCOUNTS_PATH_OVERRIDE` to skip the download entirely.
+- **`dataset_present: false` in `/health`** — the dataset can't be located; set
+  the override variables to valid local file paths.
 
 ---
 
@@ -256,7 +291,65 @@ Open **http://localhost:3000** — the status pill in the header turns green
   Isolation Forest) · `risk` (fusion → low/med/high + monitor/review/report) ·
   `explain` (typology-tied plain-English reasons). 16 tests passing; full
   pipeline runs on the 2.46M-row sample in ~9s
-- 🚧 Next — agent orchestrator (intent → dynamic plan → execution trace), UI wiring
+- ✅ Phase 3 — agent orchestrator: LLM intent parser → deterministic planner
+  (every tool marked invoked/skipped **with a reason**) → timed executor →
+  audit-recorded runs → LLM summary. `POST /query` returns the full structured
+  result. 27 tests passing; all four example queries verified live with
+  visibly different tool paths
+- ✅ Phase 4 — workbench wired to the live agent: composer → `/query`, execution
+  plan rail shows real invoked/skipped steps with reasons + timings, session
+  history flips between runs, KPI tiles, agent-summary card, Flags tab (risk
+  badges, expandable evidence, escalation chips, aggregation table, entity
+  view, clean-state), Charts tab (per-day columns, risk breakdown, formats,
+  top senders), Trace tab (raw plan JSON)
+- 🚧 Next — demo polish: threshold tuning vs Patterns.txt, deck + video
+
+### The agent endpoint
+
+```bash
+curl -X POST http://localhost:8000/query \
+  -H 'Content-Type: application/json' \
+  -d '{"query": "Find structuring patterns in the last 30 days"}'
+```
+
+Response: `run_id`, `plan` (intent, filters, every tool invoked/skipped with
+reasons and per-step timings), `flags` (risk level, score, plain-English
+reason, escalation), `kpis`, `charts`, `summary`. The LLM parses the query and
+writes the summary; **flags are decided only by deterministic tools + ML** —
+the same query on the same data always yields the same flags.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    Q["Analyst's question<br/>(natural language)"] --> P["Intent parser<br/>(LLM · Gemini via OpenRouter)"]
+    P --> PL["Planner<br/>decides per query: invoke or skip each tool,<br/>with a stated reason"]
+    PL --> EX["Executor (deterministic, timed)"]
+    EX --> T1["EDA"]
+    EX --> T2["Feature Engineering<br/>(20 account-level AML features)"]
+    EX --> T3["Detection<br/>5 typology rules + Isolation Forest"]
+    EX --> T4["Risk Classification<br/>low/med/high → monitor/review/report"]
+    EX --> T5["Explanation layer<br/>evidence-based plain English"]
+    T1 & T2 & T3 & T4 & T5 --> R["RiskResult<br/>plan · flags · KPIs · charts · summary"]
+    R --> A["Audit store (SQLAlchemy —<br/>SQLite default, Postgres via DATABASE_URL)"]
+    R --> S["Synthesizer (LLM summary)"]
+    S --> UI["Next.js analyst workbench<br/>plan rail · session history · flags · charts · trace"]
+```
+
+The LLM parses questions and writes summaries — **it never decides a flag**.
+Detection is deterministic rules + an unsupervised model, so the same query on
+the same data always produces the same flags (a compliance requirement).
+
+## Validation
+
+Scored against IBM's ground truth, which detection never sees
+(full method + tables in [docs/VALIDATION.md](docs/VALIDATION.md); reproduce
+with `backend/validate.py`):
+
+- **96%** precision in the top-50 flag queue (48/50 are labeled laundering accounts)
+- **78%** of the 370 labeled laundering attempts caught, across all 8 typology families
+- Threshold tuning against the labels cut flag volume **15%** while holding coverage
+- 2.46M-row sample analysed end-to-end in ~9s (warm) on a laptop
 
 ## Tech Stack
 
@@ -264,3 +357,9 @@ Open **http://localhost:3000** — the status pill in the header turns green
 - **Frontend:** Next.js 16 · React 19 · Tailwind CSS v4
 - **Detection:** Hybrid (deterministic AML typology rules + Isolation Forest)
 - **Agent reasoning:** Gemini 2.5 Flash via OpenRouter (routes & explains; never decides flags)
+
+## Disclosure — external tools, APIs & AI assistance
+
+- **Dataset:** [IBM Transactions for AML](https://www.kaggle.com/datasets/ealtman2019/ibm-transactions-for-anti-money-laundering-aml) (Kaggle) — transactions, account directory, and labeled pattern files
+- **LLM API:** Gemini 2.5 Flash via [OpenRouter](https://openrouter.ai) — query intent parsing and result summaries only
+- **Open-source libraries:** FastAPI, uvicorn, pandas, pyarrow, scikit-learn, SQLAlchemy, httpx, pydantic, pytest, kagglehub, Next.js, React, Tailwind CSS

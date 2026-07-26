@@ -1,7 +1,8 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 
 from .config import settings
 from .store.db import init_db
@@ -15,7 +16,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="Argus AML API",
-    version="0.2.0",
+    version="0.3.0",
     description=(
         "Agentic anti-money-laundering analysis. A natural-language query is "
         "parsed into intent + filters, planned into a dynamic tool sequence, "
@@ -28,6 +29,9 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
+    # Next.js hops to 3001+ when 3000 is busy — accept any localhost port so
+    # a fallback port never breaks the demo with CORS preflight rejections
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -44,14 +48,6 @@ def health() -> dict:
     }
 
 
-from pydantic import BaseModel
-from .models.schemas import RiskResult
-
-
-class QueryRequest(BaseModel):
-    query: str
-
-
 @app.get("/dataset/info")
 def dataset_info() -> dict:
     """Dataset summary. First call builds the parquet caches (slow once)."""
@@ -60,16 +56,41 @@ def dataset_info() -> dict:
     return info()
 
 
-@app.post("/query", response_model=RiskResult)
-def query(req: QueryRequest) -> RiskResult:
-    """Run the dynamic agentic plan for a natural-language query."""
-    from fastapi import HTTPException
-    from .agent.orchestrator import run_orchestrator
+class QueryRequest(BaseModel):
+    query: str = Field(min_length=3, max_length=500)
+
+
+@app.post("/query")
+def run_query(req: QueryRequest) -> dict:
+    """The agent endpoint: NL query in → plan + flags + explanation out.
+
+    Flow: LLM parses intent → planner decides which tools run (and which are
+    skipped, with reasons) → executor runs them deterministically → LLM
+    writes the summary. Detection never depends on the LLM.
+    """
+    from .agent.executor import execute
+    from .agent.intent import parse_intent
+    from .agent.llm import LLMError, RateLimited
+    from .agent.planner import build_plan
+    from .agent.synthesizer import synthesize
 
     try:
-        return run_orchestrator(req.query)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Agent runtime error: {e}")
+        spec = parse_intent(req.query)
+    except RateLimited as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except LLMError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:  # malformed JSON after retry, etc.
+        raise HTTPException(
+            status_code=502, detail=f"Intent parsing failed: {exc}"
+        ) from exc
 
+    planned = build_plan(spec)
+    result = execute(req.query, spec, planned)
+    summary, llm_error = synthesize(result)
+    result.summary = summary
+
+    payload = result.model_dump(mode="json")
+    if llm_error:
+        payload["llm_warning"] = llm_error
+    return payload

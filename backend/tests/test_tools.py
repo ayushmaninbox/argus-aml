@@ -40,10 +40,11 @@ def frame() -> pd.DataFrame:
         rows.append(
             _txn(f"2022-09-05 0{i}:30", f"MULE{i % 6}", "SMURF_T", 9_100 + i * 20)
         )
-    # LAYER1: 60k in from 3 senders, 58k out to 3 receivers within hours
+    # LAYER1: 90k in from 3 senders, 87k out to 3 receivers within hours
+    # (volumes sit above the tuned layering_min_volume of 75k)
     for i in range(3):
-        rows.append(_txn(f"2022-09-07 0{i}:00", f"SRC{i}", "LAYER1", 20_000))
-        rows.append(_txn(f"2022-09-07 0{i + 3}:00", "LAYER1", f"SINK{i}", 19_300))
+        rows.append(_txn(f"2022-09-07 0{i}:00", f"SRC{i}", "LAYER1", 30_000))
+        rows.append(_txn(f"2022-09-07 0{i + 3}:00", "LAYER1", f"SINK{i}", 29_000))
     # CASHOUT1: 30k in, 24k out as Cash the same day
     rows.append(_txn("2022-09-09 08:00", "PAYER", "CASHOUT1", 30_000))
     rows.append(_txn("2022-09-09 12:00", "CASHOUT1", "ATM", 24_000, fmt="Cash"))
