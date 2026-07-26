@@ -4,7 +4,7 @@ import time
 
 import httpx
 
-BASE = "http://localhost:8012"
+BASE = "http://localhost:8000"
 QUERIES = [
     "Analyse this dataset for suspicious activity",
     "Find structuring patterns in the last 30 days",
@@ -29,7 +29,7 @@ for q in QUERIES:
     }
     print(f"  filters: {active}")
     line = "  plan: " + "  ".join(
-        ("✓" if s["action"] == "invoked" else "⊘") + s["tool"]
+        ("[x] " if s["action"] == "invoked" else "[ ] ") + s["tool"]
         for s in plan["steps"]
     )
     print(line)
@@ -45,5 +45,5 @@ for q in QUERIES:
         print(f"  entity accounts: {body['charts']['entity_accounts'][:3]}")
     print(f"  summary: {body['summary'][:220]}")
     if body.get("llm_warning"):
-        print(f"  ⚠ LLM WARNING: {body['llm_warning']}")
+        print(f"  [!] LLM WARNING: {body['llm_warning']}")
 print("=" * 78)
