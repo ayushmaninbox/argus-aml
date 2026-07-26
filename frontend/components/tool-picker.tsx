@@ -95,7 +95,7 @@ export default function ToolPicker({
         <div
           role="dialog"
           aria-label="Tool selection"
-          className="absolute bottom-full left-0 z-30 mb-2 w-72 rounded-xl border border-gray-200 bg-white p-2 shadow-[0_8px_28px_-8px_rgba(15,23,42,0.25)]"
+          className="absolute left-0 top-full z-30 mt-2 max-h-[60vh] w-72 overflow-y-auto rounded-xl border border-gray-200 bg-white p-2 shadow-[0_8px_28px_-8px_rgba(15,23,42,0.25)]"
         >
           <div className="flex items-center justify-between px-1.5 pb-1.5">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">

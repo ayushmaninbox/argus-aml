@@ -6,6 +6,8 @@ anomaly score corroborates or, alone, surfaces un-named anomalies at reduced
 weight. Deterministic: same signals + scores -> same flags.
 """
 
+import math
+
 import pandas as pd
 
 from ..models.schemas import AMLPattern, Escalation, Flag, RiskLevel
@@ -35,8 +37,11 @@ def calculate_risk_score(
     Calculates a dynamic risk score (0.00 to 1.00) based on typology severity,
     financial magnitude, and historical repeat-offender behavior.
     """
-    flag_lower = str(flag_type).lower()
-    
+    # Pattern ids use underscores ("rapid_cash_out"); normalize so multi-word
+    # typologies match. Without this, rapid_cash_out fell through to the
+    # generic-anomaly baseline and was systematically under-scored.
+    flag_lower = str(flag_type).lower().replace("_", " ")
+
     # 1. BASE SEVERITY BY TYPOLOGY (Start with realistic, nuanced baselines)
     if any(w in flag_lower for w in ["layering", "rapid cash out", "velocity"]):
         score = 0.70  # Serious warning signs start at upper Medium Risk (0.70 < 0.75 High Cutoff)
@@ -44,16 +49,14 @@ def calculate_risk_score(
         score = 0.50  # Evasion patterns start at standard Medium Risk
     else:
         score = 0.35  # Generic anomalies start at Low Risk
-        
-    # 2. FINANCIAL MAGNITUDE BOOST (Why your >$15k query correctly hit High Risk!)
-    # If the behavior involves heavy dollar volumes, elevate the risk significantly
-    if amount_involved >= 50_000:
-        score += 0.20  # Massive volume = automatic High Risk territory
-    elif amount_involved >= 15_000:
-        score += 0.15  # Above CTR threshold boost
-    elif amount_involved >= 9_000:
-        score += 0.05  # Just under threshold (structuring range)
-        
+
+    # 2. FINANCIAL MAGNITUDE BOOST — continuous (log-scaled), not stepped.
+    # Stepped bands made hundreds of accounts share an identical score, so the
+    # analyst queue had no meaningful order and everything saturated at 1.00.
+    # A $5M layering case must outrank a $60k one.
+    if amount_involved > 0:
+        score += min(0.30, 0.075 * math.log10(1 + amount_involved / 1_000))
+
     # 3. REPEAT OFFENDER BOOST (Your screenshot shows "14 prior audit flags on record"!)
     # Persistent offenders shouldn't get the benefit of the doubt
     if prior_flags_count >= 10:
@@ -61,12 +64,13 @@ def calculate_risk_score(
     elif prior_flags_count >= 3:
         score += 0.08
         
-    # 4. MACHINE LEARNING ANOMALY BOOST (If the ML tool ran and confirmed an outlier)
-    if ml_anomaly_score > 0.70:
-        score += 0.10
-        
-    # Cap the final score between 0.00 and 1.00
-    return round(min(max(score, 0.00), 1.00), 2)
+    # 4. MACHINE LEARNING ANOMALY BOOST — continuous, so a 0.99 outlier
+    # outranks a 0.71 one instead of both getting the same flat bump.
+    score += 0.12 * max(0.0, min(1.0, ml_anomaly_score))
+
+    # Cap the final score between 0.00 and 1.00. 3dp keeps ordering meaningful
+    # (2dp collapsed hundreds of accounts into identical ties).
+    return round(min(max(score, 0.00), 1.00), 3)
 
 
 def _level(score: float) -> RiskLevel:

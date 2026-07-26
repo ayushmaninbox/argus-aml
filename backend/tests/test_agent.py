@@ -226,3 +226,24 @@ def test_no_overrides_is_identity():
     base = build_plan(spec)
     assert apply_overrides(base, None) == base
     assert apply_overrides(base, {}) == base
+
+
+def test_ml_score_consistent_across_different_slices():
+    """The bug this guards: slice-fit ML gave the same account different
+    anomaly scores depending on which query selected it (population-relative
+    normalization), flipping risk levels between runs. Population-fit scores
+    must be identical whatever the filter."""
+    df, accounts = _frame(), _accounts()
+    spec_all = IntentSpec(intent="pattern_search", pattern=AMLPattern.STRUCTURING)
+    spec_narrow = IntentSpec(
+        intent="pattern_search",
+        pattern=AMLPattern.STRUCTURING,
+        filters=QueryFilters(min_amount=1_000),  # different slice population
+    )
+    r1 = execute("q1", spec_all, build_plan(spec_all), df=df, accounts=accounts)
+    r2 = execute("q2", spec_narrow, build_plan(spec_narrow), df=df, accounts=accounts)
+    f1 = next(f for f in r1.flags if f.entity_id == "STRUCT1")
+    f2 = next(f for f in r2.flags if f.entity_id == "STRUCT1")
+    assert f1.evidence["ml_anomaly_score"] == f2.evidence["ml_anomaly_score"]
+    assert f1.risk_level == f2.risk_level
+    assert f1.score == f2.score

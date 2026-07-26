@@ -40,23 +40,39 @@ export default function KpiStrip({
   kpis: Kpis | null;
   loading?: boolean;
 }) {
+  // An aggregation query answers a counting question — flag/risk tiles would
+  // read as "0 flags" and look like a failure. Show what it actually produced.
+  const isAggregation = kpis?.aggregation_matches !== undefined;
+
   const tiles = [
     {
       label: "Transactions scanned",
       icon: ICONS.scanned,
       value: kpis ? fmtCompact(kpis.transactions_scanned) : null,
     },
-    {
-      label: "Flags raised",
-      icon: ICONS.flags,
-      value: kpis ? String(kpis.flags_raised) : null,
-    },
-    {
-      label: "High risk",
-      icon: ICONS.high,
-      value: kpis ? String(kpis.high_risk) : null,
-      alert: kpis ? kpis.high_risk > 0 : false,
-    },
+    isAggregation
+      ? {
+          label: "Matching customers",
+          icon: ICONS.flags,
+          value: kpis ? fmtCompact(kpis.aggregation_matches ?? 0) : null,
+        }
+      : {
+          label: "Flags raised",
+          icon: ICONS.flags,
+          value: kpis ? String(kpis.flags_raised) : null,
+        },
+    isAggregation
+      ? {
+          label: "Threshold rule",
+          icon: ICONS.high,
+          value: kpis ? "applied" : null,
+        }
+      : {
+          label: "High risk",
+          icon: ICONS.high,
+          value: kpis ? String(kpis.high_risk) : null,
+          alert: kpis ? kpis.high_risk > 0 : false,
+        },
     {
       label: "Analysis time",
       icon: ICONS.time,
