@@ -51,7 +51,9 @@ export interface Kpis {
   flags_raised: number;
   high_risk: number;
   elapsed_ms: number;
+  flags_shown?: number;
   aggregation_matches?: number;
+  aggregation_shown?: number;
   eda_summary?: Record<string, unknown>;
 }
 

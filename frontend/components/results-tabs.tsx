@@ -410,12 +410,26 @@ export default function ResultsTabs({
   // never trust stale state — fall back to the first valid tab for this run
   const tab = selected && tabs.includes(selected) ? selected : tabs[0];
 
+  // Badge reports what was FOUND, noting the display cap when one applies —
+  // "50 flags" when 13,177 were raised is misleading.
   const aggRows = result?.charts.aggregation_table;
-  const countLabel = loading
-    ? "…"
-    : aggRows
-      ? `${fmtCompact(aggRows.length)} matches`
-      : `${result?.flags.length ?? 0} flags`;
+  const k = result?.kpis;
+  let countLabel = "…";
+  if (!loading && result) {
+    if (aggRows) {
+      const total = k?.aggregation_matches ?? aggRows.length;
+      countLabel =
+        total > aggRows.length
+          ? `top ${aggRows.length} of ${fmtCompact(total)} matches`
+          : `${fmtCompact(total)} matches`;
+    } else {
+      const total = k?.flags_raised ?? result.flags.length;
+      countLabel =
+        total > result.flags.length
+          ? `top ${result.flags.length} of ${fmtCompact(total)} flags`
+          : `${fmtCompact(total)} flags`;
+    }
+  }
 
   return (
     <section

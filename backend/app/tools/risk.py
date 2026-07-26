@@ -6,19 +6,25 @@ anomaly score corroborates or, alone, surfaces un-named anomalies at reduced
 weight. Deterministic: same signals + scores -> same flags.
 """
 
-import math
-
 import pandas as pd
 
 from ..models.schemas import AMLPattern, Escalation, Flag, RiskLevel
 from .explain import explain_flag
 
+# Score composition: evidence strength dominates, ML corroborates.
+RULE_WEIGHT = 0.7
+ML_WEIGHT = 0.3
+
 # ML-only candidates need to be clearly anomalous before they surface
 ML_ONLY_FLOOR = 0.85
 ML_ONLY_SCALE = 0.6  # un-named anomalies cap lower than typology hits
 
-HIGH_CUTOFF = 0.75
-MEDIUM_CUTOFF = 0.45
+# Calibrated against the flagged-population distribution (median ≈ 0.85):
+# a 0.75 cutoff marked ~92% of flags HIGH/REPORT, which is useless to a
+# compliance team. These put HIGH at roughly the top decile so "report"
+# means something and the queue is workable.
+HIGH_CUTOFF = 0.91
+MEDIUM_CUTOFF = 0.85
 
 ESCALATION_BY_LEVEL = {
     RiskLevel.HIGH: Escalation.REPORT,
@@ -28,48 +34,41 @@ ESCALATION_BY_LEVEL = {
 
 
 def calculate_risk_score(
-    flag_type: str, 
-    amount_involved: float = 0.0, 
+    flag_type: str,
+    amount_involved: float = 0.0,
     prior_flags_count: int = 0,
-    ml_anomaly_score: float = 0.0
+    ml_anomaly_score: float = 0.0,
+    rule_strength: float = 0.0,
 ) -> float:
+    """Risk score 0.00–1.00 from evidence strength, typology severity,
+    financial magnitude, repeat-offender history, and ML corroboration.
+
+    Weighting rationale: how *strongly* the rule fired is the single best
+    predictor of a true positive (9 sub-threshold deposits is far more
+    damning than 5), so it carries the most weight. Typology severity,
+    magnitude and ML modulate around it. Every component is continuous —
+    stepped bands collapsed hundreds of accounts into identical scores,
+    leaving the analyst queue with no meaningful order.
     """
-    Calculates a dynamic risk score (0.00 to 1.00) based on typology severity,
-    financial magnitude, and historical repeat-offender behavior.
-    """
-    # Pattern ids use underscores ("rapid_cash_out"); normalize so multi-word
-    # typologies match. Without this, rapid_cash_out fell through to the
-    # generic-anomaly baseline and was systematically under-scored.
-    flag_lower = str(flag_type).lower().replace("_", " ")
+    # Evidence strength dominates; ML corroborates. Both continuous.
+    score = RULE_WEIGHT * max(0.0, min(1.0, rule_strength))
+    score += ML_WEIGHT * max(0.0, min(1.0, ml_anomaly_score))
 
-    # 1. BASE SEVERITY BY TYPOLOGY (Start with realistic, nuanced baselines)
-    if any(w in flag_lower for w in ["layering", "rapid cash out", "velocity"]):
-        score = 0.70  # Serious warning signs start at upper Medium Risk (0.70 < 0.75 High Cutoff)
-    elif any(w in flag_lower for w in ["structuring", "smurfing"]):
-        score = 0.50  # Evasion patterns start at standard Medium Risk
-    else:
-        score = 0.35  # Generic anomalies start at Low Risk
-
-    # 2. FINANCIAL MAGNITUDE BOOST — continuous (log-scaled), not stepped.
-    # Stepped bands made hundreds of accounts share an identical score, so the
-    # analyst queue had no meaningful order and everything saturated at 1.00.
-    # A $5M layering case must outrank a $60k one.
-    if amount_involved > 0:
-        score += min(0.30, 0.075 * math.log10(1 + amount_involved / 1_000))
-
-    # 3. REPEAT OFFENDER BOOST (Your screenshot shows "14 prior audit flags on record"!)
-    # Persistent offenders shouldn't get the benefit of the doubt
+    # Repeat offenders lose the benefit of the doubt — small, capped nudge so
+    # it can break ties without overriding the evidence itself.
     if prior_flags_count >= 10:
-        score += 0.15
+        score += 0.04
     elif prior_flags_count >= 3:
-        score += 0.08
-        
-    # 4. MACHINE LEARNING ANOMALY BOOST — continuous, so a 0.99 outlier
-    # outranks a 0.71 one instead of both getting the same flat bump.
-    score += 0.12 * max(0.0, min(1.0, ml_anomaly_score))
+        score += 0.02
 
-    # Cap the final score between 0.00 and 1.00. 3dp keeps ordering meaningful
-    # (2dp collapsed hundreds of accounts into identical ties).
+    # NOTE — deliberately NOT weighted into the score:
+    #   • typology severity (layering "feels" worse than structuring)
+    #   • raw transaction magnitude
+    # Both were measured against the labelled ground truth and made ranking
+    # markedly worse (precision@50 fell 96% -> 18-46%): dollar magnitude tracks
+    # large *legitimate* businesses, and severity-by-fiat demotes the
+    # high-evidence structuring hits that are the most reliable true positives.
+    # They remain visible to the analyst in each flag's evidence.
     return round(min(max(score, 0.00), 1.00), 3)
 
 
@@ -128,7 +127,8 @@ def classify(
             flag_type=pattern,
             amount_involved=amount_involved,
             prior_flags_count=prior_flags,
-            ml_anomaly_score=ml_part
+            ml_anomaly_score=ml_part,
+            rule_strength=float(sig.get("strength", 0.0)),
         )
         
         level = _level(score)
