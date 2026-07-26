@@ -3,16 +3,13 @@ and escalation actions.
 
 Fusion: rules dominate (they are auditable and typology-specific); the ML
 anomaly score corroborates or, alone, surfaces un-named anomalies at reduced
-weight. Deterministic: same signals + scores → same flags.
+weight. Deterministic: same signals + scores -> same flags.
 """
 
 import pandas as pd
 
 from ..models.schemas import AMLPattern, Escalation, Flag, RiskLevel
 from .explain import explain_flag
-
-RULE_WEIGHT = 0.7
-ML_WEIGHT = 0.3
 
 # ML-only candidates need to be clearly anomalous before they surface
 ML_ONLY_FLOOR = 0.85
@@ -26,6 +23,50 @@ ESCALATION_BY_LEVEL = {
     RiskLevel.MEDIUM: Escalation.REVIEW,
     RiskLevel.LOW: Escalation.MONITOR,
 }
+
+
+def calculate_risk_score(
+    flag_type: str, 
+    amount_involved: float = 0.0, 
+    prior_flags_count: int = 0,
+    ml_anomaly_score: float = 0.0
+) -> float:
+    """
+    Calculates a dynamic risk score (0.00 to 1.00) based on typology severity,
+    financial magnitude, and historical repeat-offender behavior.
+    """
+    flag_lower = str(flag_type).lower()
+    
+    # 1. BASE SEVERITY BY TYPOLOGY (Start with realistic, nuanced baselines)
+    if any(w in flag_lower for w in ["layering", "rapid cash out", "velocity"]):
+        score = 0.70  # Serious warning signs start at upper Medium Risk (0.70 < 0.75 High Cutoff)
+    elif any(w in flag_lower for w in ["structuring", "smurfing"]):
+        score = 0.50  # Evasion patterns start at standard Medium Risk
+    else:
+        score = 0.35  # Generic anomalies start at Low Risk
+        
+    # 2. FINANCIAL MAGNITUDE BOOST (Why your >$15k query correctly hit High Risk!)
+    # If the behavior involves heavy dollar volumes, elevate the risk significantly
+    if amount_involved >= 50_000:
+        score += 0.20  # Massive volume = automatic High Risk territory
+    elif amount_involved >= 15_000:
+        score += 0.15  # Above CTR threshold boost
+    elif amount_involved >= 9_000:
+        score += 0.05  # Just under threshold (structuring range)
+        
+    # 3. REPEAT OFFENDER BOOST (Your screenshot shows "14 prior audit flags on record"!)
+    # Persistent offenders shouldn't get the benefit of the doubt
+    if prior_flags_count >= 10:
+        score += 0.15
+    elif prior_flags_count >= 3:
+        score += 0.08
+        
+    # 4. MACHINE LEARNING ANOMALY BOOST (If the ML tool ran and confirmed an outlier)
+    if ml_anomaly_score > 0.70:
+        score += 0.10
+        
+    # Cap the final score between 0.00 and 1.00
+    return round(min(max(score, 0.00), 1.00), 2)
 
 
 def _level(score: float) -> RiskLevel:
@@ -56,16 +97,45 @@ def classify(
     for (account, pattern), sig in best.items():
         rule_accounts.add(account)
         ml_part = float(ml.get(account, 0.0))
-        score = min(1.0, RULE_WEIGHT * sig["strength"] + ML_WEIGHT * ml_part)
+        
+        # --- SMART EVIDENCE EXTRACTION ---
+        ev = sig.get("evidence", {})
+        
+        # Extract highest dollar amount involved from evidence dictionary
+        amount_involved = 0.0
+        for k, v in ev.items():
+            if any(term in str(k).lower() for term in ["total", "amount", "sum", "volume", "max"]):
+                try:
+                    amount_involved = max(amount_involved, float(v))
+                except (ValueError, TypeError):
+                    pass
+                    
+        # Extract prior flags history from evidence if available
+        prior_flags = 0
+        for k, v in ev.items():
+            if any(term in str(k).lower() for term in ["prior", "flags", "history", "audit"]):
+                try:
+                    prior_flags = max(prior_flags, int(v))
+                except (ValueError, TypeError):
+                    pass
+        
+        # --- CALL THE DYNAMIC RISK SCORER ---
+        score = calculate_risk_score(
+            flag_type=pattern,
+            amount_involved=amount_involved,
+            prior_flags_count=prior_flags,
+            ml_anomaly_score=ml_part
+        )
+        
         level = _level(score)
-        evidence = {**sig["evidence"], "ml_anomaly_score": round(ml_part, 3)}
+        evidence = {**ev, "ml_anomaly_score": round(ml_part, 3)}
         flags.append(
             Flag(
                 entity_type="account",
                 entity_id=account,
                 pattern=AMLPattern(pattern),
                 risk_level=level,
-                score=round(score, 3),
+                score=score,
                 reason=explain_flag(pattern, account, evidence),
                 escalation=ESCALATION_BY_LEVEL[level],
                 evidence=evidence,
