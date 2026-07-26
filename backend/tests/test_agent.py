@@ -1,152 +1,83 @@
-"""Unit and integration tests for the Intent Parser and Agent Orchestrator."""
-
-import json
-from unittest.mock import patch, MagicMock
 import pytest
-import httpx
+from app.config import settings
+from app.agent.parser import parse_intent
+from app.agent.planner import build_plan
+from app.agent.executor import execute_plan
+from app.agent.synthesizer import synthesize_result
+from app.models.schemas import AMLPattern, ExecutionPlan, PlanStep, QueryFilters
 
-from app.models.schemas import AMLPattern, RiskLevel, Escalation
-from app.agent.parser import parse_query_fallback, parse_query
-from app.agent.orchestrator import run_orchestrator
+def test_parser_raises_value_error_if_key_missing(monkeypatch):
+    """Ensure parser raises ValueError when the API key is not configured."""
+    monkeypatch.setattr(settings, "openrouter_api_key", "")
+    with pytest.raises(ValueError) as excinfo:
+        parse_intent("Analyse this dataset for suspicious activity")
+    assert "OPENROUTER_API_KEY is not configured" in str(excinfo.value)
 
+def test_synthesizer_raises_value_error_if_key_missing(monkeypatch):
+    """Ensure synthesizer raises ValueError when the API key is not configured."""
+    monkeypatch.setattr(settings, "openrouter_api_key", "")
+    plan = ExecutionPlan(query="q", intent="full_analysis")
+    with pytest.raises(ValueError) as excinfo:
+        synthesize_result("q", plan, [], {})
+    assert "OPENROUTER_API_KEY is not configured" in str(excinfo.value)
 
-@pytest.fixture(scope="module", autouse=True)
-def setup_database():
-    from app.store.db import init_db
-    init_db()
-
-
-def test_fallback_parser_structuring():
-    """Test regex parsing on structuring query."""
-    res = parse_query_fallback("Find structuring patterns in the last 30 days")
-    assert res["intent"] == "pattern_search"
-    assert res["pattern"] == "structuring"
-    assert res["filters"]["last_n_days"] == 30
-
-
-def test_fallback_parser_aggregation():
-    """Test regex parsing on threshold aggregation query."""
-    res = parse_query_fallback("Which customers made 10+ transactions under $10,000?")
-    assert res["intent"] == "pattern_search"
-    assert res["pattern"] is None
-    assert res["filters"]["min_txn_count"] == 10
-    assert res["filters"]["max_amount"] == 10000.0
-
-
-def test_fallback_parser_entity_lookup():
-    """Test regex parsing on entity lookup queries."""
-    # Test customer ID matching
-    res1 = parse_query_fallback("Is customer ID 4521 suspicious?")
-    assert res1["intent"] == "entity_lookup"
-    assert res1["entities"]["customer"] == "4521"
-    assert res1["filters"]["customer"] == "4521"
-
-    # Test account ID matching
-    res2 = parse_query_fallback("Check account 8000EBD30")
-    assert res2["intent"] == "entity_lookup"
-    assert res2["entities"]["account"] == "8000EBD30"
-    assert res2["filters"]["account"] == "8000EBD30"
-
-
-@patch("httpx.Client.post")
-def test_parse_query_with_mock_openrouter(mock_post):
-    """Test parser uses OpenRouter when API key is set and call succeeds."""
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.json.return_value = {
-        "choices": [
-            {
-                "message": {
-                    "content": json.dumps({
-                        "intent": "pattern_search",
-                        "pattern": "layering",
-                        "filters": {"currency": "US Dollar"},
-                        "entities": {"customer": None, "account": None, "bank": None}
-                    })
-                }
-            }
-        ]
+def test_planner_full_analysis():
+    """Ensure planner builds a full analysis plan correctly."""
+    parsed = {
+        "intent": "full_analysis",
+        "pattern": None,
+        "filters": {}
     }
-    mock_post.return_value = mock_response
+    plan = build_plan("Analyse the dataset for suspicious activity", parsed)
+    
+    assert plan.intent == "full_analysis"
+    assert plan.pattern is None
+    
+    steps = {s.tool: s for s in plan.steps}
+    assert steps["filters"].action == "skipped"
+    assert steps["eda"].action == "invoked"
+    assert steps["rules"].action == "invoked"
+    assert steps["isolation_forest"].action == "invoked"
+    assert steps["risk_classification"].action == "invoked"
 
-    # Force API key setting for testing
-    with patch("app.agent.parser.settings.openrouter_api_key", "mock-key"):
-        res = parse_query("Show me layering in USD")
-        assert res["intent"] == "pattern_search"
-        assert res["pattern"] == "layering"
-        assert res["filters"]["currency"] == "US Dollar"
-
-
-def test_orchestrator_integration_structuring():
-    """Integration test running the orchestrator for structuring pattern search."""
-    # We mock parse_query so it uses a quick response without calling OpenRouter
-    with patch("app.agent.orchestrator.parse_query") as mock_parse:
-        mock_parse.return_value = {
-            "intent": "pattern_search",
-            "pattern": "structuring",
-            "filters": {"last_n_days": 30},
-            "entities": {"customer": None, "account": None, "bank": None}
+def test_planner_pattern_search():
+    """Ensure planner builds a pattern search plan correctly."""
+    parsed = {
+        "intent": "pattern_search",
+        "pattern": "structuring",
+        "filters": {
+            "last_n_days": 30
         }
-        
-        # Run orchestrator
-        res = run_orchestrator("Find structuring patterns in the last 30 days")
-        
-        # Verify plan layout
-        assert res.plan.intent == "pattern_search"
-        assert res.plan.pattern == AMLPattern.STRUCTURING
-        assert res.plan.filters.last_n_days == 30
-        
-        # Verify tool execution steps: EDA must be skipped, features & rules must be invoked, ML must be invoked
-        steps = {step.tool: step.action for step in res.plan.steps}
-        assert steps["run_eda"] == "skipped"
-        assert steps["build_features"] == "invoked"
-        assert steps["run_rules"] == "invoked"
-        assert steps["run_isolation_forest"] == "invoked"
-        assert steps["classify"] == "invoked"
+    }
+    plan = build_plan("Find structuring patterns in the last 30 days", parsed)
+    
+    assert plan.intent == "pattern_search"
+    assert plan.pattern == AMLPattern.STRUCTURING
+    assert plan.filters.last_n_days == 30
+    
+    steps = {s.tool: s for s in plan.steps}
+    assert steps["filters"].action == "invoked"
+    assert steps["eda"].action == "skipped"
+    assert steps["rules"].action == "invoked"
+    assert steps["rules"].params.get("patterns") == ["structuring"]
+    assert steps["isolation_forest"].action == "skipped"
+    assert steps["risk_classification"].action == "invoked"
 
-        # Verify results have been computed
-        assert res.run_id is not None
-        assert isinstance(res.flags, list)
-        assert res.summary != ""
-
-
-def test_orchestrator_integration_aggregation():
-    """Integration test running the orchestrator for a pure threshold aggregation query."""
-    with patch("app.agent.orchestrator.parse_query") as mock_parse:
-        mock_parse.return_value = {
-            "intent": "pattern_search",
-            "pattern": None,
-            "filters": {"min_txn_count": 10, "max_amount": 10000.0},
-            "entities": {"customer": None, "account": None, "bank": None}
+def test_executor_runs_and_logs_audit(monkeypatch):
+    """Ensure executor runs a planned subset of tools, logs to audit store, and computes KPIs."""
+    parsed = {
+        "intent": "pattern_search",
+        "pattern": "velocity",
+        "filters": {
+            "min_amount": 50000.0
         }
-        
-        res = run_orchestrator("Which customers made 10+ transactions under $10,000?")
-        
-        steps = {step.tool: step.action for step in res.plan.steps}
-        assert steps["run_eda"] == "skipped"
-        assert steps["build_features"] == "invoked"
-        assert steps["run_rules"] == "invoked"
-        # ML must be skipped for pure aggregation/threshold query
-        assert steps["run_isolation_forest"] == "skipped"
-        assert steps["classify"] == "invoked"
-
-
-def test_orchestrator_integration_entity_lookup():
-    """Integration test running the orchestrator for single-entity customer lookup."""
-    with patch("app.agent.orchestrator.parse_query") as mock_parse:
-        mock_parse.return_value = {
-            "intent": "entity_lookup",
-            "pattern": None,
-            "filters": {"customer": "4521"},
-            "entities": {"customer": "4521", "account": None, "bank": None}
-        }
-        
-        res = run_orchestrator("Is customer 4521 suspicious?")
-        
-        steps = {step.tool: step.action for step in res.plan.steps}
-        # Entity lookup skips EDA, feature building, rules, ML and classify
-        assert steps["run_eda"] == "skipped"
-        assert steps["build_features"] == "skipped"
-        assert steps["run_rules"] == "skipped"
-        assert steps["run_isolation_forest"] == "skipped"
-        assert steps["classify"] == "skipped"
+    }
+    plan = build_plan("Find velocity over 50k", parsed)
+    
+    result = execute_plan(plan)
+    
+    assert result.run_id is not None
+    assert result.kpis["scanned_transactions"] > 0
+    assert "total_transactions" in result.kpis
+    assert "execution_duration_ms" in result.kpis
+    assert len(result.plan.steps) == 5

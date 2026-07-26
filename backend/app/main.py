@@ -63,7 +63,13 @@ def dataset_info() -> dict:
 @app.post("/query", response_model=RiskResult)
 def query(req: QueryRequest) -> RiskResult:
     """Run the dynamic agentic plan for a natural-language query."""
+    from fastapi import HTTPException
     from .agent.orchestrator import run_orchestrator
 
-    return run_orchestrator(req.query)
+    try:
+        return run_orchestrator(req.query)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Agent runtime error: {e}")
 
