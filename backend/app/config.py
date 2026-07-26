@@ -26,27 +26,44 @@ class Settings(BaseSettings):
     data_path_override: Path | None = None
     accounts_path_override: Path | None = None
 
+    _KAGGLE_DATASET = "ealtman2019/ibm-transactions-for-anti-money-laundering-aml"
+
     @property
     def data_path(self) -> Path:
+        """Resolve the transactions CSV — local override, or kagglehub download.
+
+        NOTE: reaching the kagglehub branch triggers a network download. Never
+        call this from a liveness path (see `dataset_available`).
+        """
         if self.data_path_override:
             return self.data_path_override
         import kagglehub
-        path = kagglehub.dataset_download(
-            "ealtman2019/ibm-transactions-for-anti-money-laundering-aml",
-            path="HI-Small_Trans.csv"
+
+        return Path(
+            kagglehub.dataset_download(self._KAGGLE_DATASET, path="HI-Small_Trans.csv")
         )
-        return Path(path)
 
     @property
     def accounts_path(self) -> Path:
         if self.accounts_path_override:
             return self.accounts_path_override
         import kagglehub
-        path = kagglehub.dataset_download(
-            "ealtman2019/ibm-transactions-for-anti-money-laundering-aml",
-            path="HI-Small_accounts.csv"
+
+        return Path(
+            kagglehub.dataset_download(self._KAGGLE_DATASET, path="HI-Small_accounts.csv")
         )
-        return Path(path)
+
+    def dataset_available(self) -> bool:
+        """Cheap presence check for /health — NEVER downloads.
+
+        If a local override is set, checks the file exists. Otherwise reports
+        whether kagglehub has already cached the dataset, without fetching it.
+        """
+        if self.data_path_override:
+            return Path(self.data_path_override).exists()
+        # kagglehub caches under ~/.cache/kagglehub — presence there means ready
+        cache = Path.home() / ".cache" / "kagglehub" / "datasets" / self._KAGGLE_DATASET
+        return cache.exists()
 
     # Parquet caches built on first load (gitignored)
     cache_dir: Path = BACKEND_DIR / "data"

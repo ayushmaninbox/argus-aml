@@ -215,15 +215,43 @@ function TraceTab({ result }: { result: RiskResult }) {
   );
 }
 
-export default function ResultsTabs({ result }: { result: RiskResult | null }) {
+function SkeletonFlags() {
+  return (
+    <div aria-label="Loading results" className="p-1">
+      {[0.9, 0.7, 0.5, 0.35, 0.22].map((op, i) => (
+        <div
+          key={i}
+          className="flex items-center gap-3 border-b border-gray-50 px-3 py-3 last:border-b-0"
+          style={{ opacity: op }}
+        >
+          <span className="skeleton h-5 w-16 rounded-full" />
+          <span className="skeleton h-3 w-24 rounded" />
+          <span className="skeleton h-4 w-20 rounded-md" />
+          <span className="skeleton ml-auto h-3 w-8 rounded" />
+          <span className="skeleton h-5 w-14 rounded-md" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function ResultsTabs({
+  result,
+  loading,
+}: {
+  result: RiskResult | null;
+  loading?: boolean;
+}) {
   const [tab, setTab] = useState<Tab>("Flags");
 
   const flagCount = result
     ? (result.charts.aggregation_table?.length ?? result.flags.length)
     : 0;
-  const countLabel = result?.charts.aggregation_table
-    ? `${fmtCompact(flagCount)} matches`
-    : `${flagCount} flags`;
+  const countLabel = loading
+    ? "…"
+    : result?.charts.aggregation_table
+      ? `${fmtCompact(flagCount)} matches`
+      : `${flagCount} flags`;
 
   return (
     <section
@@ -252,7 +280,9 @@ export default function ResultsTabs({ result }: { result: RiskResult | null }) {
       </div>
 
       <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto">
-        {!result ? (
+        {loading ? (
+          <SkeletonFlags />
+        ) : !result ? (
           <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
             <span aria-hidden="true" className="flex h-11 w-11 items-center justify-center rounded-2xl border border-gray-200 bg-gray-50 text-gray-400">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">

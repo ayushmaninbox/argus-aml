@@ -1,15 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { forwardRef, useImperativeHandle, useRef, useState } from "react";
+import type { ToolOverrides } from "@/lib/api";
 import { fmtMs } from "@/lib/format";
-import type { SessionRun } from "@/lib/types";
-
-const EXAMPLES = [
-  "Analyse this dataset for suspicious activity",
-  "Find structuring patterns in the last 30 days",
-  "Which customers made 10+ transactions under $10,000?",
-  "Is customer 4521 suspicious?",
-];
+import type { PlanStep, Session, SessionRun } from "@/lib/types";
+import SessionHistory from "./session-history";
+import ToolPicker from "./tool-picker";
 
 const GHOST_STEPS = [
   { title: "Parse intent", detail: "filters, entities, AML pattern" },
@@ -17,6 +13,28 @@ const GHOST_STEPS = [
   { title: "Run analysis", detail: "rules + anomaly models" },
   { title: "Explain & escalate", detail: "monitor / review / report" },
 ];
+
+/** Human labels for the filters the parser extracts, shown as chips. */
+function filterChips(filters: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  const f = filters;
+  if (f.last_n_days) out.push(`last ${f.last_n_days} days`);
+  if (f.date_from) out.push(`from ${f.date_from}`);
+  if (f.date_to) out.push(`to ${f.date_to}`);
+  if (f.max_amount) out.push(`≤ $${Number(f.max_amount).toLocaleString()}`);
+  if (f.min_amount) out.push(`≥ $${Number(f.min_amount).toLocaleString()}`);
+  if (f.min_txn_count) out.push(`${f.min_txn_count}+ txns`);
+  if (f.currency) out.push(String(f.currency));
+  if (f.payment_format) out.push(String(f.payment_format));
+  if (f.bank) out.push(`bank ${f.bank}`);
+  if (f.account) out.push(`acct ${f.account}`);
+  if (f.customer) out.push(`customer ${f.customer}`);
+  return out;
+}
+
+function isForced(step: PlanStep): boolean {
+  return /reviewer/i.test(step.reason);
+}
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
@@ -26,24 +44,48 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
   );
 }
 
-export default function AgentRail({
-  runs,
-  activeRunId,
-  loading,
-  error,
-  onSubmit,
-  onSelectRun,
-}: {
-  runs: SessionRun[];
+export type AgentRailHandle = { focusComposer: () => void; setQuery: (q: string) => void };
+
+type Props = {
+  sessions: Session[];
+  activeSessionId: string;
+  activeRun: SessionRun | null;
   activeRunId: string | null;
   loading: boolean;
   error: string | null;
+  overrides: ToolOverrides;
+  onOverridesChange: (o: ToolOverrides) => void;
   onSubmit: (query: string) => void;
-  onSelectRun: (id: string) => void;
-}) {
+  onNewSession: () => void;
+  onSelectRun: (sessionId: string, runId: string) => void;
+};
+
+const AgentRail = forwardRef<AgentRailHandle, Props>(function AgentRail(
+  {
+    sessions,
+    activeSessionId,
+    activeRun,
+    loading,
+    error,
+    overrides,
+    onOverridesChange,
+    onSubmit,
+    onNewSession,
+    onSelectRun,
+  },
+  ref,
+) {
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const active = runs.find((r) => r.id === activeRunId) ?? null;
+  const active = activeRun;
+
+  useImperativeHandle(ref, () => ({
+    focusComposer: () => inputRef.current?.focus(),
+    setQuery: (q: string) => {
+      setQuery(q);
+      inputRef.current?.focus();
+    },
+  }));
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,12 +123,7 @@ export default function AgentRail({
             className="w-full resize-none bg-transparent px-3.5 pb-1 pt-3 text-[13.5px] leading-snug text-slate-900 placeholder:text-gray-400 focus:outline-none"
           />
           <div className="flex items-center justify-between gap-2 px-2 pb-2">
-            <span className="inline-flex items-center gap-1.5 pl-1.5 text-[11.5px] text-gray-400">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-                <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" />
-              </svg>
-              Agent picks the tools
-            </span>
+            <ToolPicker overrides={overrides} onChange={onOverridesChange} disabled={loading} />
             <button
               type="submit"
               disabled={loading}
@@ -118,64 +155,15 @@ export default function AgentRail({
             {error}
           </p>
         )}
-
-        <div className="mt-3.5 space-y-1.5">
-          {EXAMPLES.map((text) => (
-            <button
-              key={text}
-              type="button"
-              disabled={loading}
-              onClick={() => {
-                setQuery(text);
-                inputRef.current?.focus();
-              }}
-              className="block w-full rounded-lg border border-gray-200/70 bg-white px-3 py-2 text-left text-[12.5px] leading-snug text-slate-600 shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition-colors duration-150 hover:border-indigo-200 hover:bg-indigo-50/40 hover:text-indigo-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:opacity-50"
-            >
-              {text}
-            </button>
-          ))}
-        </div>
       </section>
 
-      {/* session history */}
-      <section>
-        <SectionLabel>Session</SectionLabel>
-        {runs.length === 0 ? (
-          <div className="mt-2.5 rounded-xl border border-dashed border-gray-300/70 bg-white/60 px-3.5 py-3.5">
-            <p className="text-[12.5px] leading-snug text-gray-400">
-              No queries yet. Every run lands here so you can flip between
-              them and compare how the agent planned each one.
-            </p>
-          </div>
-        ) : (
-          <div className="mt-2.5 space-y-1.5">
-            {runs.map((run) => {
-              const isActive = run.id === activeRunId;
-              return (
-                <button
-                  key={run.id}
-                  type="button"
-                  onClick={() => onSelectRun(run.id)}
-                  className={`block w-full rounded-lg border px-3 py-2 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 ${
-                    isActive
-                      ? "border-indigo-300 bg-indigo-50/60"
-                      : "border-gray-200/70 bg-white hover:border-gray-300"
-                  }`}
-                >
-                  <p className={`truncate text-[12.5px] font-medium ${isActive ? "text-indigo-900" : "text-slate-700"}`}>
-                    {run.query}
-                  </p>
-                  <p className="mt-0.5 flex items-center gap-2 text-[11px] text-gray-400">
-                    <span className="font-medium text-indigo-500/80">{run.result.plan.intent}</span>
-                    <span>{run.result.kpis.flags_raised} flags</span>
-                    <span>{fmtMs(run.result.kpis.elapsed_ms)}</span>
-                  </p>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </section>
+      <SessionHistory
+        sessions={sessions}
+        activeSessionId={activeSessionId}
+        activeRunId={active?.id ?? null}
+        onNewSession={onNewSession}
+        onSelectRun={onSelectRun}
+      />
 
       {/* execution plan */}
       <section className="flex-1">
@@ -199,15 +187,32 @@ export default function AgentRail({
           </span>
         </div>
 
-        {loading ? (
-          <div className="mt-3.5 space-y-3">
-            {["Parsing intent…", "Building the plan…", "Running tools…"].map((t, i) => (
-              <div key={t} className="flex items-center gap-3" style={{ opacity: 1 - i * 0.25 }}>
-                <span className="h-6 w-6 animate-pulse rounded-full bg-indigo-100" />
-                <span className="text-[12.5px] text-gray-400">{t}</span>
-              </div>
+        {/* filter chips (real run only) */}
+        {!loading && active && filterChips(active.result.plan.filters).length > 0 && (
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            {filterChips(active.result.plan.filters).map((c) => (
+              <span
+                key={c}
+                className="rounded-md border border-indigo-100 bg-indigo-50/60 px-1.5 py-0.5 text-[10.5px] font-medium text-indigo-600"
+              >
+                {c}
+              </span>
             ))}
           </div>
+        )}
+
+        {loading ? (
+          <ol className="mt-3.5 space-y-3" aria-label="Planning">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <li key={i} className="flex items-center gap-3" style={{ opacity: 1 - i * 0.16 }}>
+                <span className="skeleton h-6 w-6 shrink-0 rounded-full" />
+                <span className="flex-1 space-y-1.5">
+                  <span className="skeleton block h-2.5 w-24 rounded" />
+                  <span className="skeleton block h-2 w-36 rounded" />
+                </span>
+              </li>
+            ))}
+          </ol>
         ) : active ? (
           <ol className="relative mt-3.5 space-y-3">
             <span
@@ -216,12 +221,15 @@ export default function AgentRail({
             />
             {active.result.plan.steps.map((step) => {
               const invoked = step.action === "invoked";
+              const forced = isForced(step);
               return (
                 <li key={step.tool} className="relative flex gap-3">
                   <span
                     className={`z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[11px] ${
                       invoked
-                        ? "border-indigo-200 bg-indigo-50 text-indigo-600"
+                        ? forced
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-600"
+                          : "border-indigo-200 bg-indigo-50 text-indigo-600"
                         : "border-dashed border-gray-300 bg-[#FBFBFC] text-gray-400"
                     }`}
                   >
@@ -243,7 +251,12 @@ export default function AgentRail({
                           {fmtMs(step.duration_ms)}
                         </span>
                       )}
-                      {!invoked && (
+                      {forced && (
+                        <span className="rounded bg-emerald-50 px-1 text-[9.5px] font-semibold uppercase tracking-wide text-emerald-600">
+                          you
+                        </span>
+                      )}
+                      {!invoked && !forced && (
                         <span className="text-[10.5px] font-normal text-gray-400">skipped</span>
                       )}
                     </p>
@@ -283,4 +296,6 @@ export default function AgentRail({
       </section>
     </aside>
   );
-}
+});
+
+export default AgentRail;

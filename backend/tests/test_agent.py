@@ -180,3 +180,49 @@ def test_parse_intent_retries_once_on_bad_json():
         spec = parse_intent("profile the data")
     assert mocked.call_count == 2
     assert spec.intent == "eda_only"
+
+
+# ── manual tool overrides ────────────────────────────────────────────────
+
+def test_override_forces_tool_on_and_pulls_dependencies():
+    from app.agent.overrides import apply_overrides
+
+    spec = IntentSpec(
+        intent="aggregation",
+        filters=QueryFilters(min_txn_count=10, max_amount=10_000),
+    )
+    plan = apply_overrides(build_plan(spec), {"eda": "on", "ml_anomaly": "on"})
+    d = {s.tool: s.invoke for s in plan}
+    assert d["eda"] and d["ml_anomaly"]
+    assert d["feature_engineering"], "ml_anomaly must pull feature_engineering"
+    forced = next(s for s in plan if s.tool == "eda")
+    assert "reviewer" in forced.reason
+
+
+def test_override_forces_tool_off_and_cascades():
+    from app.agent.overrides import apply_overrides
+
+    spec = IntentSpec(intent="pattern_search", pattern=AMLPattern.STRUCTURING)
+    plan = apply_overrides(build_plan(spec), {"feature_engineering": "off"})
+    d = {s.tool: s.invoke for s in plan}
+    assert not d["feature_engineering"]
+    assert not d["rule_detection"] and not d["ml_anomaly"]
+    assert not d["risk_classification"], "off must cascade downstream"
+
+
+def test_override_cannot_disable_locked_tools():
+    from app.agent.overrides import apply_overrides
+
+    spec = IntentSpec(intent="full_analysis")
+    plan = apply_overrides(build_plan(spec), {"load_data": "off", "apply_filters": "off"})
+    d = {s.tool: s.invoke for s in plan}
+    assert d["load_data"] and d["apply_filters"]
+
+
+def test_no_overrides_is_identity():
+    from app.agent.overrides import apply_overrides
+
+    spec = IntentSpec(intent="full_analysis")
+    base = build_plan(spec)
+    assert apply_overrides(base, None) == base
+    assert apply_overrides(base, {}) == base

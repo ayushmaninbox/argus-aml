@@ -77,10 +77,18 @@ export interface RiskResult {
   llm_warning?: string;
 }
 
-/** One entry in the session rail. */
+/** One query + its result, belonging to a session. */
 export interface SessionRun {
   id: string;
   query: string;
   startedAt: number;
   result: RiskResult;
+}
+
+/** A working session — a named group of runs. */
+export interface Session {
+  id: string;
+  name: string;
+  createdAt: number;
+  runs: SessionRun[];
 }

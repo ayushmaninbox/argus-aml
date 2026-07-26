@@ -44,7 +44,7 @@ def health() -> dict:
         "status": "ok",
         "service": "argus-aml",
         "version": app.version,
-        "dataset_present": settings.data_path.exists(),
+        "dataset_present": settings.dataset_available(),
     }
 
 
@@ -58,6 +58,9 @@ def dataset_info() -> dict:
 
 class QueryRequest(BaseModel):
     query: str = Field(min_length=3, max_length=500)
+    # optional per-tool manual overrides: {"eda": "on", "ml_anomaly": "off"}.
+    # Anything omitted (or "auto") keeps the agent's own decision.
+    tool_overrides: dict[str, str] | None = None
 
 
 @app.post("/query")
@@ -65,12 +68,14 @@ def run_query(req: QueryRequest) -> dict:
     """The agent endpoint: NL query in → plan + flags + explanation out.
 
     Flow: LLM parses intent → planner decides which tools run (and which are
-    skipped, with reasons) → executor runs them deterministically → LLM
-    writes the summary. Detection never depends on the LLM.
+    skipped, with reasons) → optional reviewer overrides → executor runs them
+    deterministically → LLM writes the summary. Detection never depends on
+    the LLM.
     """
     from .agent.executor import execute
     from .agent.intent import parse_intent
     from .agent.llm import LLMError, RateLimited
+    from .agent.overrides import apply_overrides
     from .agent.planner import build_plan
     from .agent.synthesizer import synthesize
 
@@ -85,7 +90,7 @@ def run_query(req: QueryRequest) -> dict:
             status_code=502, detail=f"Intent parsing failed: {exc}"
         ) from exc
 
-    planned = build_plan(spec)
+    planned = apply_overrides(build_plan(spec), req.tool_overrides)
     result = execute(req.query, spec, planned)
     summary, llm_error = synthesize(result)
     result.summary = summary

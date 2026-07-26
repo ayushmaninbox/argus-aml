@@ -33,7 +33,13 @@ const ICONS: Record<string, React.ReactNode> = {
   ),
 };
 
-export default function KpiStrip({ kpis }: { kpis: Kpis | null }) {
+export default function KpiStrip({
+  kpis,
+  loading,
+}: {
+  kpis: Kpis | null;
+  loading?: boolean;
+}) {
   const tiles = [
     {
       label: "Transactions scanned",
@@ -71,17 +77,21 @@ export default function KpiStrip({ kpis }: { kpis: Kpis | null }) {
               {t.icon}
             </span>
           </div>
-          <p
-            className={`mt-1.5 text-[26px] font-semibold leading-none tracking-tight ${
-              t.value === null
-                ? "text-gray-300"
-                : t.alert
-                  ? "text-red-600"
-                  : "text-slate-900"
-            }`}
-          >
-            {t.value ?? "—"}
-          </p>
+          {loading ? (
+            <span className="skeleton mt-2 block h-6 w-16 rounded" />
+          ) : (
+            <p
+              className={`mt-1.5 text-[26px] font-semibold leading-none tracking-tight ${
+                t.value === null
+                  ? "text-gray-300"
+                  : t.alert
+                    ? "text-red-600"
+                    : "text-slate-900"
+              }`}
+            >
+              {t.value ?? "—"}
+            </p>
+          )}
         </div>
       ))}
     </div>
