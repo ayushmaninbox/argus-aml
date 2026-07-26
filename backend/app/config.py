@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     # Dataset (gitignored; sourced from Kaggle — see README)
     data_path_override: Path | None = None
     accounts_path_override: Path | None = None
+    patterns_path_override: Path | None = None
 
     _KAGGLE_DATASET = "ealtman2019/ibm-transactions-for-anti-money-laundering-aml"
 
@@ -51,6 +52,16 @@ class Settings(BaseSettings):
 
         return Path(
             kagglehub.dataset_download(self._KAGGLE_DATASET, path="HI-Small_accounts.csv")
+        )
+
+    @property
+    def patterns_path(self) -> Path:
+        if self.patterns_path_override:
+            return self.patterns_path_override
+        import kagglehub
+
+        return Path(
+            kagglehub.dataset_download(self._KAGGLE_DATASET, path="HI-Small_Patterns.txt")
         )
 
     def dataset_available(self) -> bool:

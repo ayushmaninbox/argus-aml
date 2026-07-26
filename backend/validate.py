@@ -64,7 +64,7 @@ def main() -> None:
     thresholds = {**DEFAULT_THRESHOLDS, **CANDIDATE_THRESHOLDS} if use_candidate else None
     label = "CANDIDATE" if use_candidate else "BASELINE (DEFAULT_THRESHOLDS)"
 
-    patterns_path = settings.data_path.parent / "HI-Small_Patterns.txt"
+    patterns_path = settings.patterns_path
     attempts = parse_patterns(patterns_path)
     print(f"labeled attempts: {len(attempts)}\n")
 

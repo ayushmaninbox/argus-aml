@@ -280,30 +280,6 @@ ACCOUNTS_PATH_OVERRIDE=C:\Users\you\data\HI-Small_accounts.csv
 
 ---
 
-## Status
-
-- ✅ Phase 0 — repo, analyst-workbench UI (Next.js), FastAPI skeleton with `/health`
-- ✅ Phase 1 — data layer: loader + behaviour-preserving sampler (parquet-cached),
-  pydantic schemas, SQLAlchemy audit store, `/dataset/info`, tests
-- ✅ Phase 2 — tool layer (1:1 with the required agent architecture):
-  `filters` · `eda` · `features` (20 account-level AML features) ·
-  `detectors` (structuring/smurfing/layering/rapid-cash-out/velocity rules +
-  Isolation Forest) · `risk` (fusion → low/med/high + monitor/review/report) ·
-  `explain` (typology-tied plain-English reasons). 16 tests passing; full
-  pipeline runs on the 2.46M-row sample in ~9s
-- ✅ Phase 3 — agent orchestrator: LLM intent parser → deterministic planner
-  (every tool marked invoked/skipped **with a reason**) → timed executor →
-  audit-recorded runs → LLM summary. `POST /query` returns the full structured
-  result. 27 tests passing; all four example queries verified live with
-  visibly different tool paths
-- ✅ Phase 4 — workbench wired to the live agent: composer → `/query`, execution
-  plan rail shows real invoked/skipped steps with reasons + timings, session
-  history flips between runs, KPI tiles, agent-summary card, Flags tab (risk
-  badges, expandable evidence, escalation chips, aggregation table, entity
-  view, clean-state), Charts tab (per-day columns, risk breakdown, formats,
-  top senders), Trace tab (raw plan JSON)
-- 🚧 Next — demo polish: threshold tuning vs Patterns.txt, deck + video
-
 ### The agent endpoint
 
 ```bash
@@ -324,6 +300,7 @@ the same query on the same data always yields the same flags.
 flowchart TD
     Q["Analyst's question<br/>(natural language)"] --> P["Intent parser<br/>(LLM · Gemini via OpenRouter)"]
     P --> PL["Planner<br/>decides per query: invoke or skip each tool,<br/>with a stated reason"]
+    O["Human-in-the-Loop Overrides<br/>(Force ON / Force OFF via UI)"] -.-> |Modifies plan| PL
     PL --> EX["Executor (deterministic, timed)"]
     EX --> T1["EDA"]
     EX --> T2["Feature Engineering<br/>(20 account-level AML features)"]
@@ -334,6 +311,7 @@ flowchart TD
     R --> A["Audit store (SQLAlchemy —<br/>SQLite default, Postgres via DATABASE_URL)"]
     R --> S["Synthesizer (LLM summary)"]
     S --> UI["Next.js analyst workbench<br/>plan rail · session history · flags · charts · trace"]
+    UI -.-> |Triggers query & overrides| Q
 ```
 
 The LLM parses questions and writes summaries — **it never decides a flag**.
@@ -348,6 +326,30 @@ Scored against IBM's ground truth, which detection never sees
 - **78%** of the 370 labeled laundering attempts caught, across all 8 typology families
 - Threshold tuning against the labels cut flag volume **15%** while holding coverage
 - 2.46M-row sample analysed end-to-end in ~9s (warm) on a laptop
+
+### Running Validation and E2E Tests
+
+The repository contains two validation scripts in the `backend/` directory:
+
+1. **Detector Validation against Ground Truth**:
+   Evaluates the rule detectors and Isolation Forest models against IBM's 370 labeled laundering patterns in `HI-Small_Patterns.txt` to calculate coverage and precision metrics.
+   ```bash
+   cd backend
+   source .venv/bin/activate
+   python validate.py
+   ```
+   To run with candidate thresholds (tuned to optimize queue efficiency):
+   ```bash
+   python validate.py --candidate
+   ```
+
+2. **Live E2E Agent Query Verification**:
+   Sends the four target demo queries to the live backend server on port 8000 to verify LLM intent parsing, planning, execution timings, and formatting. Ensure the backend server is running first.
+   ```bash
+   cd backend
+   source .venv/bin/activate
+   python verify_live.py
+   ```
 
 ## Tech Stack
 
