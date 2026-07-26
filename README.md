@@ -177,18 +177,9 @@ cd argus-aml
 
 ### 2. Get the dataset
 
-Download **`HI-Small_Trans.csv`** from the
-[IBM AML dataset on Kaggle](https://www.kaggle.com/datasets/ealtman2019/ibm-transactions-for-anti-money-laundering-aml)
-(a Kaggle account is required) and place it at:
+The dataset is automatically downloaded on first access via **`kagglehub`** directly from the [IBM AML dataset on Kaggle](https://www.kaggle.com/datasets/ealtman2019/ibm-transactions-for-anti-money-laundering-aml). 
 
-```
-argus-aml/
-└── backend/
-    └── data/
-        └── HI-Small_Trans.csv
-```
-
-The `backend/data/` folder is gitignored — the dataset is never committed.
+No manual download or file placement is required! The downloaded dataset files are cached locally on your machine at `~/.cache/kagglehub`. If you ever need to override the dataset paths to point to your own local files, you can define `DATA_PATH_OVERRIDE` and `ACCOUNTS_PATH_OVERRIDE` in `backend/.env`.
 
 ### 3. Backend (FastAPI)
 
