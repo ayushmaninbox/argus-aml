@@ -44,9 +44,26 @@ def health() -> dict:
     }
 
 
+from pydantic import BaseModel
+from .models.schemas import RiskResult
+
+
+class QueryRequest(BaseModel):
+    query: str
+
+
 @app.get("/dataset/info")
 def dataset_info() -> dict:
     """Dataset summary. First call builds the parquet caches (slow once)."""
     from .data.loader import dataset_info as info
 
     return info()
+
+
+@app.post("/query", response_model=RiskResult)
+def query(req: QueryRequest) -> RiskResult:
+    """Run the dynamic agentic plan for a natural-language query."""
+    from .agent.orchestrator import run_orchestrator
+
+    return run_orchestrator(req.query)
+
