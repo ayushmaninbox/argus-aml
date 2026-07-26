@@ -108,11 +108,16 @@ with ground-truth laundering labels, timestamps, currencies, and payment formats
 > types from the problem statement are mapped to what the data actually contains —
 > banks, currencies, and payment formats.
 
-### File & Size
+### Files & Size
+
+Retrieved automatically via [`kagglehub`](https://github.com/Kaggle/kagglehub) on
+first run (no manual download needed), or point `DATA_PATH_OVERRIDE` /
+`ACCOUNTS_PATH_OVERRIDE` at local copies.
 
 | File | Rows | Laundering rows | Base rate |
 |------|-----:|---------:|-----------:|
-| `HI-Small_Trans.csv` (~326 MB) | 3,466,769 | 3,377 | 0.097 % |
+| `HI-Small_Trans.csv` (~454 MB) | 5,078,345 | 5,177 | 0.10 % |
+| `HI-Small_accounts.csv` | 518,581 accounts | — | account → bank → entity directory |
 
 ### Schema (raw → normalised)
 
@@ -139,21 +144,25 @@ process).
 
 ### Sampling strategy
 
-The full 3.47 M-row dataset is too large for real-time interactive analysis.
-`sample_data()` produces a deterministic stratified sample:
+The full 5.08 M-row dataset is sampled for interactive analysis — but **not** by
+random row sampling, which would destroy the per-account transaction sequences
+that velocity, rolling-sum, and structuring features depend on. Instead
+`load_sample()` samples at the **account level** (`backend/app/data/sampler.py`):
 
-- **All 3,377 laundering rows** are kept (100 % recall on ground truth).
-- **33,770 normal rows** are sampled (10× the laundering count).
-- Total sample: **~37,147 rows** with a ~9.1 % laundering base rate.
-- Random seed: `42` — same input always produces the same output.
+- **Every transaction touching a laundering-involved account is kept** — all
+  5,177 labeled rows survive with their full surrounding context.
+- The **full histories** of a deterministic, hash-selected 25 % of the remaining
+  accounts are kept (no RNG — the same sample is produced on every machine).
+- Total sample: **~2,460,555 rows** across 300,726 accounts.
 
-The ratio is configurable via `normal_ratio` (default `10`) and `seed` (default
-`42`). To reproduce:
+First load builds parquet caches in `backend/data/`; later loads take ~1 s.
+`GET /dataset/info` reports the loaded state. To reproduce:
 
 ```python
-from app.data import load_data, sample_data
-df = load_data()           # reads + caches the full CSV
-sampled = sample_data(df)  # 37 K deterministic sample
+from app.data.loader import load_transactions, load_sample, load_accounts
+full    = load_transactions()  # 5.08 M rows, parquet-cached
+sampled = load_sample()        # ~2.46 M-row account-level sample
+accounts = load_accounts()     # account → bank → entity directory
 ```
 
 ---
