@@ -220,3 +220,23 @@ def run_isolation_forest(feats: pd.DataFrame, contamination: float | str = "auto
     lo, hi = float(raw.min()), float(raw.max())
     scaled = (raw - lo) / (hi - lo) if hi > lo else np.zeros_like(raw)
     return pd.Series(scaled, index=feats.index, name="anomaly_score")
+
+
+# ── population-fit anomaly scores (consistency guarantee) ────────────────
+# Fitting the forest on each query's filtered slice made an account's score
+# depend on which query selected it — the normalization population changed
+# per query, so the same behaviour flipped between risk levels across runs.
+# Fix: fit ONCE on the full loaded population and cache; every query looks
+# up the same per-account score. Same account → same score, always.
+
+_POPULATION_CACHE: dict[tuple, pd.Series] = {}
+
+
+def population_anomaly_scores(df: pd.DataFrame) -> pd.Series:
+    """Anomaly score per account, fitted on the FULL loaded frame (cached)."""
+    from .features import build_features
+
+    key = (len(df), str(df["timestamp"].min()), str(df["timestamp"].max()))
+    if key not in _POPULATION_CACHE:
+        _POPULATION_CACHE[key] = run_isolation_forest(build_features(df))
+    return _POPULATION_CACHE[key]

@@ -58,6 +58,8 @@ type Props = {
   onSubmit: (query: string) => void;
   onNewSession: () => void;
   onSelectRun: (sessionId: string, runId: string) => void;
+  onDeleteRun: (sessionId: string, runId: string) => void;
+  onDeleteSession: (sessionId: string) => void;
 };
 
 const AgentRail = forwardRef<AgentRailHandle, Props>(function AgentRail(
@@ -72,6 +74,8 @@ const AgentRail = forwardRef<AgentRailHandle, Props>(function AgentRail(
     onSubmit,
     onNewSession,
     onSelectRun,
+    onDeleteRun,
+    onDeleteSession,
   },
   ref,
 ) {
@@ -163,6 +167,8 @@ const AgentRail = forwardRef<AgentRailHandle, Props>(function AgentRail(
         activeRunId={active?.id ?? null}
         onNewSession={onNewSession}
         onSelectRun={onSelectRun}
+        onDeleteRun={onDeleteRun}
+        onDeleteSession={onDeleteSession}
       />
 
       {/* execution plan */}

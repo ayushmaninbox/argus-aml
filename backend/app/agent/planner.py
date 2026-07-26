@@ -82,7 +82,7 @@ def build_plan(spec: IntentSpec) -> list[PlannedStep]:
             PlannedStep("ml_anomaly", False, "ML anomaly detection is not required for a direct aggregation"),
             PlannedStep(
                 "aggregation", True, "direct group-and-threshold answers the question",
-                {"min_txn_count": f.min_txn_count or 10, "max_amount": f.max_amount},
+                {"min_txn_count": f.min_txn_count or 10, "max_amount": f.max_amount, "min_amount": f.min_amount},
             ),
             PlannedStep("entity_lookup", False, "no single entity named"),
             PlannedStep("risk_classification", False, "no detection signals to classify"),

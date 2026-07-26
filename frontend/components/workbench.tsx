@@ -25,6 +25,8 @@ export default function Workbench() {
     startNewSession,
     addRun,
     selectRun,
+    deleteRun,
+    deleteSession,
   } = useSessions();
 
   const [loading, setLoading] = useState(false);
@@ -85,6 +87,8 @@ export default function Workbench() {
         onSubmit={submit}
         onNewSession={startNewSession}
         onSelectRun={selectRun}
+        onDeleteRun={deleteRun}
+        onDeleteSession={deleteSession}
       />
 
       <main className="flex flex-col gap-4 px-4 py-4 sm:px-5 lg:min-h-0 lg:overflow-y-auto">
@@ -92,7 +96,12 @@ export default function Workbench() {
           <>
             <KpiStrip kpis={activeRun?.result.kpis ?? null} loading={loading} />
             {!loading && activeRun && <SummaryCard result={activeRun.result} />}
-            <ResultsTabs result={activeRun?.result ?? null} loading={loading} />
+            {/* key: remount per run so filters + pagination reset cleanly */}
+            <ResultsTabs
+              key={activeRun?.id ?? "loading"}
+              result={activeRun?.result ?? null}
+              loading={loading}
+            />
           </>
         ) : (
           <ColdStart

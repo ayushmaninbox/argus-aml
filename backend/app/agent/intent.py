@@ -26,7 +26,7 @@ class IntentSpec(BaseModel):
     intent: Intent
     pattern: AMLPattern | None = None
     filters: QueryFilters = Field(default_factory=QueryFilters)
-    top_n: int = 50
+    top_n: int = 200
 
 
 SYSTEM_PROMPT = """You are the query parser for Argus, an anti-money-laundering analysis agent.
@@ -48,7 +48,7 @@ Turn the user's question about a bank transaction dataset into strict JSON:
     "customer": null | string,
     "min_txn_count": null | int
   },
-  "top_n": 50
+  "top_n": 200
 }
 
 Filter Field Descriptions:

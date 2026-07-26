@@ -12,7 +12,7 @@ import pandas as pd
 from ..data.loader import load_accounts, load_sample
 from ..models.schemas import ExecutionPlan, Flag, PlanStep, QueryFilters, RiskResult
 from ..store.audit import flags_for_entity, record_run
-from ..tools.detectors import run_isolation_forest, run_rules
+from ..tools.detectors import population_anomaly_scores, run_rules
 from ..tools.eda import run_eda
 from ..tools.features import build_features
 from ..tools.filters import apply_filters, resolve_customer_accounts
@@ -21,20 +21,32 @@ from .intent import IntentSpec
 from .planner import PlannedStep
 
 
-def _aggregation(df: pd.DataFrame, accounts: pd.DataFrame, params: dict) -> list[dict]:
-    """Direct threshold aggregation: accounts with >= N txns under $X."""
+AGGREGATION_DISPLAY_LIMIT = 250
+
+
+def _aggregation(
+    df: pd.DataFrame, accounts: pd.DataFrame, params: dict
+) -> tuple[list[dict], int]:
+    """Direct threshold aggregation: accounts with >= N txns under $X.
+
+    Returns (rows_for_display, total_matches) — the total is the honest answer
+    to "how many customers match", independent of the display cap.
+    """
     scope = df
     if params.get("max_amount"):
         scope = scope[scope["amount_paid"] < params["max_amount"]]
+    if params.get("min_amount"):
+        scope = scope[scope["amount_paid"] >= params["min_amount"]]
     grouped = (
         scope.groupby("from_account", observed=True)["amount_paid"]
         .agg(txn_count="count", total="sum")
         .reset_index()
     )
     hits = grouped[grouped["txn_count"] >= params.get("min_txn_count", 10)]
-    hits = hits.nlargest(100, "txn_count")
+    total = int(len(hits))
+    hits = hits.nlargest(AGGREGATION_DISPLAY_LIMIT, "txn_count")
     directory = accounts.set_index("account")["entity_name"]
-    return [
+    rows = [
         {
             "account": str(r.from_account),
             "customer": str(directory.get(r.from_account, "unknown")),
@@ -43,6 +55,7 @@ def _aggregation(df: pd.DataFrame, accounts: pd.DataFrame, params: dict) -> list
         }
         for r in hits.itertuples()
     ]
+    return rows, total
 
 
 def execute(
@@ -91,9 +104,19 @@ def execute(
                 ctx["slice"], ctx["features"], patterns=step.params.get("patterns")
             )
         elif step.tool == "ml_anomaly":
-            ctx["ml_scores"] = run_isolation_forest(ctx["features"])
+            # population-fit scores (cached): same account → same score on
+            # every query; candidates restricted to the query's slice
+            scores = population_anomaly_scores(ctx["df"])
+            slice_accounts = pd.unique(
+                pd.concat(
+                    [ctx["slice"]["from_account"], ctx["slice"]["to_account"]],
+                    ignore_index=True,
+                )
+            )
+            ctx["ml_scores"] = scores[scores.index.isin(slice_accounts)]
         elif step.tool == "aggregation":
-            ctx["aggregation"] = _aggregation(ctx["slice"], ctx["accounts"], step.params)
+            rows, total = _aggregation(ctx["slice"], ctx["accounts"], step.params)
+            ctx["aggregation"], ctx["aggregation_total"] = rows, total
         elif step.tool == "entity_lookup":
             ids: list[str] = []
             if spec.filters.account:
@@ -113,25 +136,33 @@ def execute(
                 for fl in flags_for_entity(a)
             ]
         elif step.tool == "risk_classification":
-            ctx["flags"] = classify(
-                ctx.get("signals", []), ctx.get("ml_scores"), top_n=spec.top_n
+            # classify everything, then truncate for transport — the KPIs must
+            # report what was actually FOUND, not the display cap.
+            all_flags = classify(
+                ctx.get("signals", []), ctx.get("ml_scores"), top_n=10**9
             )
+            ctx["all_flags"] = all_flags
+            ctx["flags"] = all_flags[: spec.top_n]
 
     for step in planned:
         run_step(step)
 
     flags: list[Flag] = ctx.get("flags", [])
+    all_flags: list[Flag] = ctx.get("all_flags", flags)
 
-    # KPIs for the workbench strip
+    # KPIs for the workbench strip — totals are the true counts across the
+    # whole analysed slice; *_shown is how many were returned for display.
     slice_df = ctx.get("slice", ctx.get("df"))
     kpis = {
         "transactions_scanned": int(len(slice_df)) if slice_df is not None else 0,
-        "flags_raised": len(flags),
-        "high_risk": sum(1 for f in flags if f.risk_level.value == "high"),
+        "flags_raised": len(all_flags),
+        "flags_shown": len(flags),
+        "high_risk": sum(1 for f in all_flags if f.risk_level.value == "high"),
         "elapsed_ms": int((time.time() - t_start) * 1000),
     }
     if ctx.get("aggregation") is not None:
-        kpis["aggregation_matches"] = len(ctx["aggregation"])
+        kpis["aggregation_matches"] = ctx.get("aggregation_total", len(ctx["aggregation"]))
+        kpis["aggregation_shown"] = len(ctx["aggregation"])
 
     charts: dict = {}
     if "eda" in ctx:
