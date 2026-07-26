@@ -23,8 +23,30 @@ class Settings(BaseSettings):
     database_url: str = f"sqlite:///{BACKEND_DIR / 'argus.db'}"
 
     # Dataset (gitignored; sourced from Kaggle — see README)
-    data_path: Path = REPO_ROOT / "archive" / "HI-Small_Trans.csv"
-    accounts_path: Path = REPO_ROOT / "archive" / "HI-Small_accounts.csv"
+    data_path_override: Path | None = None
+    accounts_path_override: Path | None = None
+
+    @property
+    def data_path(self) -> Path:
+        if self.data_path_override:
+            return self.data_path_override
+        import kagglehub
+        path = kagglehub.dataset_download(
+            "ealtman2019/ibm-transactions-for-anti-money-laundering-aml",
+            path="HI-Small_Trans.csv"
+        )
+        return Path(path)
+
+    @property
+    def accounts_path(self) -> Path:
+        if self.accounts_path_override:
+            return self.accounts_path_override
+        import kagglehub
+        path = kagglehub.dataset_download(
+            "ealtman2019/ibm-transactions-for-anti-money-laundering-aml",
+            path="HI-Small_accounts.csv"
+        )
+        return Path(path)
 
     # Parquet caches built on first load (gitignored)
     cache_dir: Path = BACKEND_DIR / "data"
