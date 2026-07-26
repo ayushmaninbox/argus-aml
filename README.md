@@ -189,14 +189,14 @@ source .venv/bin/activate
 pip install -r requirements.txt
 
 # configure environment — then edit .env and add your OPENROUTER_API_KEY
-cp .env.example .env
+cp .env.example .env.local
 
 # run the API (port 8000)
 uvicorn app.main:app --reload --port 8000
 ```
 </details>
 
-<details>
+<details open>
 <summary><b>Windows (PowerShell)</b></summary>
 
 ```powershell
@@ -208,7 +208,7 @@ py -3.12 -m venv .venv
 pip install -r requirements.txt
 
 # configure environment — then edit .env and add your OPENROUTER_API_KEY
-copy .env.example .env
+copy .env.example .env.local
 
 # run the API (port 8000)
 uvicorn app.main:app --reload --port 8000
