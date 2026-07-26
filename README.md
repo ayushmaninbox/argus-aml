@@ -343,8 +343,6 @@ the same data always produces the same flags (a compliance requirement).
 ## Validation
 
 Scored against IBM's ground truth, which detection never sees
-(full method + tables in [docs/VALIDATION.md](docs/VALIDATION.md); reproduce
-with `backend/validate.py`):
 
 - **96%** precision in the top-50 flag queue (48/50 are labeled laundering accounts)
 - **78%** of the 370 labeled laundering attempts caught, across all 8 typology families
