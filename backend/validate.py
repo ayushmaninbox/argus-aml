@@ -96,7 +96,7 @@ def main() -> None:
         print(f"precision@{k} vs attempt-involved accounts: {hits}/{k} = {hits / k:.0%}")
     caught = sum(v[0] for v in per_family.values())
     total = sum(v[1] for v in per_family.values())
-    print(f"attempts with ≥1 flagged account: {caught}/{total} = {caught / total:.0%}\n")
+    print(f"attempts with >=1 flagged account: {caught}/{total} = {caught / total:.0%}\n")
     print(f"{'typology':<16}{'caught':>8}{'total':>8}{'rate':>8}")
     for family in sorted(per_family):
         c, t = per_family[family]
